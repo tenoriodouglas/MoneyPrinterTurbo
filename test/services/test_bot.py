@@ -1171,5 +1171,345 @@ class TestPolling(unittest.TestCase):
         self.assertTrue(stop.is_set())
 
 
+def _schedule(tmpdir, chat_id=OWNER, **kwargs):
+    """A schedule over a throwaway state file, never the real storage/."""
+    from growth.schedule import Schedule
+
+    return Schedule(
+        state_path=Path(tmpdir) / "schedule.json", default_chat_id=chat_id, **kwargs
+    )
+
+
+class TestUnattendedProduction(unittest.TestCase):
+    """The wiring between the clock and a render nobody asked for.
+
+    growth/schedule.py is tested on its own; what is tested here is that the
+    bot actually acts on it. A schedule that decides correctly and a bot that
+    never reads it would look exactly like this feature working, right up
+    until the morning nothing arrived.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _bot_with_schedule(self, runner=None, chat_id=OWNER, **kwargs):
+        client = FakeClient()
+        started: list[tuple[str, int]] = []
+
+        def default_runner(niche_id, count, **_):
+            started.append((niche_id, count))
+            return {"succeeded": 1, "total": 1, "records": []}
+
+        bot = GrowthBot(
+            client,
+            {OWNER},
+            runner=runner or default_runner,
+            schedule=_schedule(self.tmp.name, chat_id=chat_id, **kwargs),
+        )
+        # Never due by itself in these tests: the prune path has its own class,
+        # and a tick that prunes returns before claiming a slot.
+        bot._last_prune = time.monotonic()
+        return bot, client, started
+
+    def test_a_due_slot_starts_a_render_with_nobody_asking(self):
+        bot, client, started = self._bot_with_schedule()
+        bot._scheduler_tick()
+        self.assertTrue(_wait_idle(bot))
+        self.assertEqual(len(started), 1, "the clock did not start a batch")
+
+    def test_the_chat_is_told_the_batch_was_not_requested(self):
+        """Arriving unannounced, a batch reads as the bot acting on its own.
+        Saying so is the difference between that and a bug report."""
+        bot, client, _ = self._bot_with_schedule()
+        bot._scheduler_tick()
+        self.assertTrue(_wait_idle(bot))
+        self.assertIn("utom", client.texts_to(OWNER))  # autom|automátic
+
+    def test_nothing_is_due_until_the_interval_has_passed(self):
+        bot, _, started = self._bot_with_schedule()
+        bot._scheduler_tick()
+        self.assertTrue(_wait_idle(bot))
+        bot._scheduler_tick()
+        bot._scheduler_tick()
+        self.assertEqual(len(started), 1, "the cadence fired more than once")
+
+    def test_a_manual_batch_is_never_interrupted(self):
+        """/run holds the queue, and the slot does not expire while it does:
+        forcing both would put two renders on two cores and slow each."""
+        release = threading.Event()
+
+        def slow(niche_id, count, **_):
+            release.wait(10)
+            return {"succeeded": 1, "total": 1, "records": []}
+
+        bot, _, _ = self._bot_with_schedule(runner=slow)
+        bot.handle(_message("/run ghost-stories 1"))
+        try:
+            bot._scheduler_tick()
+            with bot._lock:
+                self.assertEqual(bot._job.niche_id, "ghost-stories")
+                self.assertFalse(bot._job.scheduled, "the manual job was replaced")
+        finally:
+            release.set()
+            _wait_idle(bot)
+
+    def test_a_skipped_tick_does_not_lose_the_slot(self):
+        """claim() reads the clock, so a tick that could not run costs a
+        minute, not a video. Dropping the slot would halve the output on any
+        day the owner happened to start a batch by hand."""
+        release = threading.Event()
+        started: list[str] = []
+
+        def slow(niche_id, count, **_):
+            started.append(niche_id)
+            release.wait(10)
+            return {"succeeded": 1, "total": 1, "records": []}
+
+        bot, _, _ = self._bot_with_schedule(runner=slow)
+        bot.handle(_message("/run ghost-stories 1"))
+        # /run hands the render to a thread, so wait for it to be in flight:
+        # ticking before it holds the queue would test nothing.
+        deadline = time.monotonic() + 10
+        while not started and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(started, ["ghost-stories"], "the manual batch never began")
+
+        bot._scheduler_tick()  # refused: a manual batch holds the queue
+        self.assertEqual(started, ["ghost-stories"], "the tick started a second batch")
+        release.set()
+        self.assertTrue(_wait_idle(bot))
+
+        bot._scheduler_tick()  # the slot was deferred, not dropped
+        self.assertTrue(_wait_idle(bot))
+        self.assertEqual(len(started), 2, "the slot was dropped rather than deferred")
+
+    def test_a_failed_scheduled_batch_counts_toward_the_auto_pause(self):
+        """Nobody is watching, so a configuration that cannot produce has to
+        stop rather than burn two renders a day forever."""
+        bot, client, _ = self._bot_with_schedule(
+            runner=lambda *a, **k: {"succeeded": 0, "total": 1, "records": []}
+        )
+        from growth.schedule import AUTO_PAUSE_FAILURES
+
+        for _ in range(AUTO_PAUSE_FAILURES):
+            # Only the clock is rewound. Calling enable() here would clear the
+            # failure count it is deliberately allowed to clear, and the test
+            # would never reach the pause it exists to prove.
+            bot.schedule._state["last_run"] = 0.0
+            bot._scheduler_tick()
+            self.assertTrue(_wait_idle(bot))
+        self.assertFalse(bot.schedule.enabled, "three empty batches did not pause it")
+        self.assertIn("ausei", client.texts_to(OWNER))  # "Pausei"
+
+    def test_a_crashed_scheduled_batch_also_counts(self):
+        """A batch that raised produced no video either, and it is the failure
+        mode most likely to repeat. Counting only clean zeroes would leave the
+        cadence looping on a traceback."""
+        bot, _, _ = self._bot_with_schedule(
+            runner=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        )
+        bot._scheduler_tick()
+        self.assertTrue(_wait_idle(bot))
+        self.assertEqual(bot.schedule._state["failures"], 1)
+
+    def test_with_nowhere_to_deliver_it_renders_nothing(self):
+        """Rendering with no chat to send to spends twenty minutes to produce
+        a file on a server nobody looks at."""
+        bot, _, started = self._bot_with_schedule(chat_id=0)
+        bot._scheduler_tick()
+        self.assertEqual(started, [])
+
+    def test_an_authorised_message_teaches_it_where_to_deliver(self):
+        bot, _, _ = self._bot_with_schedule(chat_id=0)
+        bot.handle(_message("/status"))
+        self.assertEqual(bot.schedule.chat_id, OWNER)
+
+    def test_a_stranger_does_not_teach_it_where_to_deliver(self):
+        """Otherwise the first person to find the bot would have the videos
+        delivered to them."""
+        bot, _, _ = self._bot_with_schedule(chat_id=0)
+        bot.handle(_message("/status", chat_id=STRANGER, sender_id=STRANGER))
+        self.assertEqual(bot.schedule.chat_id, 0)
+
+    def test_a_pack_that_will_not_load_spends_the_slot_and_says_so(self):
+        """Retrying it would hold the rotation on the broken pack at every
+        tick, so the channel would stop rather than skip one video."""
+        bot, client, started = self._bot_with_schedule(
+            rotation=("not-a-real-pack",), available=lambda: {"not-a-real-pack"}
+        )
+        bot._scheduler_tick()
+        self.assertEqual(started, [])
+        self.assertIn("not-a-real-pack", client.texts_to(OWNER))
+
+    def test_a_bot_without_a_schedule_ticks_harmlessly(self):
+        """test_bot builds GrowthBot without one, and so does anything that
+        drives the bot for a single batch."""
+        bot = _bot()
+        self.assertIsNone(bot.schedule)
+        bot._scheduler_tick()
+        self.assertFalse(bot.start_scheduler().is_set())
+
+
+class TestAutoCommand(unittest.TestCase):
+    """The owner has to be able to see and change the cadence from the phone;
+    the server is the one place he will not be."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _bot(self):
+        return GrowthBot(
+            FakeClient(),
+            {OWNER},
+            runner=lambda *a, **k: {"succeeded": 0, "total": 0, "records": []},
+            schedule=_schedule(self.tmp.name),
+        )
+
+    def test_it_reports_the_state(self):
+        reply = self._bot()._cmd_auto(OWNER, [])
+        self.assertIn("12h", reply)
+
+    def test_off_then_on_round_trips(self):
+        bot = self._bot()
+        bot._cmd_auto(OWNER, ["off"])
+        self.assertFalse(bot.schedule.enabled)
+        bot._cmd_auto(OWNER, ["on"])
+        self.assertTrue(bot.schedule.enabled)
+
+    def test_an_interval_is_accepted_with_or_without_the_h(self):
+        for argument in ("8", "8h"):
+            bot = self._bot()
+            bot._cmd_auto(OWNER, [argument])
+            self.assertEqual(bot.schedule.interval_hours, 8.0)
+
+    def test_a_clamped_interval_is_not_stored_silently(self):
+        """Asking for one hour and being given four, without being told, is
+        the kind of thing discovered weeks later from the output."""
+        from growth.schedule import MIN_INTERVAL_HOURS
+
+        bot = self._bot()
+        reply = bot._cmd_auto(OWNER, ["1"])
+        self.assertEqual(bot.schedule.interval_hours, MIN_INTERVAL_HOURS)
+        self.assertIn("4h", reply)
+
+    def test_nonsense_gets_usage_rather_than_a_traceback(self):
+        reply = self._bot()._cmd_auto(OWNER, ["banana"])
+        self.assertIn("/auto", reply)
+
+    def test_turning_it_on_adopts_the_asking_chat(self):
+        """Otherwise /auto on, on a server whose config never listed an id,
+        would enable a cadence with nowhere to send to."""
+        bot = GrowthBot(
+            FakeClient(),
+            {OWNER},
+            runner=lambda *a, **k: {"succeeded": 0, "total": 0, "records": []},
+            schedule=_schedule(self.tmp.name, chat_id=0),
+        )
+        bot._cmd_auto(OWNER, ["on"])
+        self.assertEqual(bot.schedule.chat_id, OWNER)
+
+    def test_it_is_registered_as_a_command(self):
+        self.assertIn("/auto", GrowthBot.COMMANDS)
+
+    def test_the_help_text_mentions_it(self):
+        """A command nobody is told about does not exist."""
+        self.assertIn("/auto", self._bot()._cmd_start(OWNER, []))
+
+    def test_without_a_schedule_it_explains_rather_than_crashes(self):
+        reply = _bot()._cmd_auto(OWNER, [])
+        self.assertTrue(reply)
+
+
+class TestAutomaticPrune(unittest.TestCase):
+    """Deleting on delivery cannot reach a render that was never delivered, so
+    something has to collect those. On a box producing twice a day for a
+    month, that something cannot be a person."""
+
+    def test_it_is_due_at_startup(self):
+        """The machine most likely to be out of space is the one nobody has
+        logged into for a month, which is also the one that just rebooted."""
+        self.assertTrue(_bot()._prune_is_due())
+
+    def test_it_is_not_due_again_straight_away(self):
+        bot = _bot()
+        bot._last_prune = time.monotonic()
+        self.assertFalse(bot._prune_is_due())
+
+    def test_it_is_due_again_after_the_interval(self):
+        bot = _bot()
+        bot._last_prune = time.monotonic() - bot_module.PRUNE_EVERY_SECONDS - 1
+        self.assertTrue(bot._prune_is_due())
+
+    def test_a_tick_marks_it_before_running_it(self):
+        """Marked after instead, a prune that hung or failed would be retried
+        every minute for as long as it kept failing."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bot = GrowthBot(
+            FakeClient(),
+            {OWNER},
+            runner=lambda *a, **k: {"succeeded": 0, "total": 0, "records": []},
+            schedule=_schedule(tmp.name),
+        )
+        with patch.object(bot, "_run_prune") as prune:
+            bot._scheduler_tick()
+        self.assertTrue(prune.called)
+        self.assertNotEqual(bot._last_prune, 0.0)
+
+    def test_a_tick_that_prunes_does_not_also_start_a_render(self):
+        """Walking every task directory while a render writes scenes into one
+        makes both slower; the slot is claimed off the clock, so it waits."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        started = []
+        bot = GrowthBot(
+            FakeClient(),
+            {OWNER},
+            runner=lambda niche_id, count, **_: started.append(niche_id)
+            or {"succeeded": 1, "total": 1, "records": []},
+            schedule=_schedule(tmp.name),
+        )
+        with patch.object(bot, "_run_prune"):
+            bot._scheduler_tick()
+        self.assertEqual(started, [])
+
+    def test_a_small_reclaim_is_not_announced(self):
+        """A line in the chat every day reporting nothing is how an operator
+        learns to skim past the ones that matter."""
+        bot = _bot()
+        completed = unittest.mock.Mock(returncode=0, stdout="", stderr="")
+        sizes = iter([{"a": 1000, "total": 1000}, {"a": 0, "total": 0}])
+        with patch("growth.cleanup.disk_report", side_effect=lambda: next(sizes)):
+            with patch("subprocess.run", return_value=completed):
+                bot._run_prune(OWNER)
+        self.assertEqual(bot.client.messages, [])
+
+    def test_a_large_reclaim_is_announced(self):
+        bot = _bot()
+        big = bot_module.PRUNE_REPORT_BYTES * 2
+        completed = unittest.mock.Mock(returncode=0, stdout="", stderr="")
+        sizes = iter([{"a": big, "total": big}, {"a": 0, "total": 0}])
+        with patch("growth.cleanup.disk_report", side_effect=lambda: next(sizes)):
+            with patch("subprocess.run", return_value=completed):
+                bot._run_prune(OWNER)
+        self.assertIn("MB", bot.client.texts_to(OWNER))
+
+    def test_a_prune_that_fails_does_not_raise(self):
+        """It runs on a thread of its own, and the one thing worse than a full
+        disk is a full disk and a dead scheduler."""
+        bot = _bot()
+        with patch("subprocess.run", side_effect=OSError("no exec")):
+            bot._run_prune(OWNER)  # must simply return
+
+    def test_a_prune_that_times_out_does_not_raise(self):
+        bot = _bot()
+        import subprocess as sp
+
+        with patch("subprocess.run", side_effect=sp.TimeoutExpired("prune", 1)):
+            bot._run_prune(OWNER)
+
+
 if __name__ == "__main__":
     unittest.main()
