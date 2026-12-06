@@ -637,10 +637,14 @@ def _check_publishing() -> Check:
     where = ", ".join(str(p) for p in platforms) or "nowhere"
 
     if not key:
+        # OK, not a warning. Posting by hand is a legitimate choice and the
+        # pipeline is complete without this: the video and a tap-to-copy
+        # caption both arrive in the chat. A permanent warning here would
+        # report a decision as a chore, on every /doctor, forever -- the same
+        # mistake the empty upbeat folder used to make.
         return Check(
-            "publishing", WARN,
-            "off: videos arrive in the chat and you post them by hand",
-            "python -m growth config --publish-key <key> --publish-user <profile>",
+            "publishing", OK,
+            "manual: the video and its caption arrive in the chat, you post them",
         )
     if not user:
         return Check(

@@ -1498,6 +1498,62 @@ class TestUnattendedProduction(unittest.TestCase):
         self.assertTrue(bot.schedule.enabled)
 
 
+class TestTheCaptionArrivesReadyToPaste(unittest.TestCase):
+    """Posting is done by hand from a phone. The caption rides along as the
+    video's Telegram caption, which is the wrong shape for that: a media
+    caption is awkward to select on a phone and is truncated at 1024
+    characters."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.video = self.folder / "final-1.mp4"
+        self.video.write_bytes(b"v" * 2048)
+
+    def test_it_follows_the_video_in_its_own_message(self):
+        bot = _bot()
+        bot._send_video(OWNER, self.video, "a legenda #tag")
+        self.assertIn("a legenda #tag", bot.client.texts_to(OWNER))
+
+    def test_it_is_wrapped_so_telegram_makes_it_copyable(self):
+        bot = _bot()
+        bot._send_video(OWNER, self.video, "a legenda")
+        self.assertIn("<pre>", bot.client.texts_to(OWNER))
+
+    def test_markup_in_a_caption_cannot_break_the_message(self):
+        """The caption carries a hook written by a language model. One bare
+        '<' and Telegram drops the whole thing, so the caption would be the
+        one part of the delivery that silently never arrives."""
+        bot = _bot()
+        bot._send_video(OWNER, self.video, "o <porão> da casa & o resto")
+        text = bot.client.texts_to(OWNER)
+        self.assertIn("&lt;porão&gt;", text)
+        self.assertIn("&amp;", text)
+
+    def test_a_video_that_did_not_send_gets_no_caption(self):
+        """A caption with no video above it reads as a delivery that half
+        happened."""
+        bot = GrowthBot(
+            FakeClient(upload_succeeds=False),
+            {OWNER},
+            runner=lambda *a, **k: {},
+        )
+        bot._send_video(OWNER, self.video, "a legenda")
+        self.assertNotIn("a legenda", bot.client.texts_to(OWNER))
+
+    def test_an_empty_caption_sends_nothing(self):
+        bot = _bot()
+        bot._send_video(OWNER, self.video, "   ")
+        self.assertEqual(bot.client.messages, [])
+
+    def test_a_caption_longer_than_a_telegram_message_is_trimmed(self):
+        """Over 4096 characters Telegram rejects the message outright."""
+        bot = _bot()
+        bot._send_video(OWNER, self.video, "x" * 9000)
+        for _, text in bot.client.messages:
+            self.assertLess(len(text), 4096)
+
+
 class TestDeletingAfterDelivery(unittest.TestCase):
     """What the chat is told about the disk. Every test here was unreachable
     until FakeClient.send_video started returning True."""

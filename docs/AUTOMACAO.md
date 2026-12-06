@@ -171,8 +171,13 @@ Na ordem, para um lote automático:
    ~12 min sem imprimir uma linha, e silêncio desse tamanho é indistinguível de
    travamento.
 3. **O resumo**: `✅ Prontinho! 1 de 1 vídeo(s) em N min. 📤 Mandando agora…`
-4. **O vídeo**, como arquivo mesmo, com a legenda pronta.
-5. **A nota da limpeza**: `🧹 Apaguei do servidor 1 vídeo(s) já entregue(s) aqui
+4. **O vídeo**, como arquivo mesmo.
+5. **A legenda, em bloco de toque-pra-copiar**: `📋 Legenda pra postar`, com
+   gancho, chamada e hashtags já montados. Ela também vai como legenda do
+   próprio vídeo, mas legenda de mídia é ruim de selecionar no celular e o
+   Telegram corta em 1024 caracteres — e quem posta à mão precisa dela a um
+   toque da área de transferência.
+6. **A nota da limpeza**: `🧹 Apaguei do servidor 1 vídeo(s) já entregue(s) aqui
    e liberei X MB.` Na primeira vez, acompanhada da explicação de como desligar
    isso.
 
@@ -323,59 +328,48 @@ e jogar na pasta; as seções do `resource/songs/README.md` continuam valendo.
 drone não faz, e as 29 faixas do acervo são em maior e servem ali. O `doctor`
 não reclama dessa.
 
-### 2. Publicar sozinho: o único passo que depende de você
+### 2. Quem posta é você, e isso é a escolha
 
-O motor **já cross-posta** um render terminado (`app/services/task.py`). O que
-falta é a autorização das suas contas, e ela custa dinheiro — número conferido
-em upload-post.com em 6/12/2026, não suposto.
+O vídeo chega no Telegram e **você publica**. Decisão tomada, e ela não custa
+nada: tudo o mais na cadência roda sozinho sem mensalidade nenhuma.
 
-**Onde pegar a chave** (4 passos, uma vez):
+Para a postagem manual ficar rápida, o que chega na conversa é:
 
-1. Crie a conta em [upload-post.com](https://upload-post.com/).
-2. Em [app.upload-post.com/manage-users](https://app.upload-post.com/manage-users),
-   crie um **perfil** e anote o nome que você deu. Um perfil = uma conta
-   conectada em cada rede. Esse nome **não pode ser mudado depois**.
-3. Nesse mesmo perfil, conecte TikTok e YouTube por OAuth.
-4. Em [app.upload-post.com/api-keys](https://app.upload-post.com/api-keys),
-   clique em **Generate New API Key** e copie.
+1. o vídeo
+2. **a legenda num bloco de toque-pra-copiar** — gancho, chamada e hashtags,
+   já montados pelo pack (`growth/produce.py`, `_caption`)
+3. o aviso de que a cópia do servidor foi apagada
 
-**Onde colocar**, no servidor onde o bot roda, dentro do repositório:
+Então postar é: baixar o vídeo, tocar na legenda, colar. O `/review` continua
+disponível se quiser conferir duração e contagem de palavras antes.
 
-```bash
-cd ~/MoneyPrinterTurbo
-.venv/bin/python -m growth config \
-  --publish-key '<a-chave>' \
-  --publish-user '<o-nome-do-perfil>' \
-  --publish-platform tiktok --publish-platform youtube
-.venv/bin/python -m growth doctor      # deve dizer publishing: on
+A legenda também fica em `storage/growth/out/<pack>/<data>/captions.txt` no
+servidor, caso você queira pegar de lá.
+
+O `doctor` reporta isso como **ok**, não como pendência:
+
+```
+[  ok  ] publishing   manual: the video and its caption arrive in the chat, you post them
 ```
 
-O `--publish-user` **não é opcional**: `UploadPostService.is_configured()`
-testa chave **e** perfil, então uma chave sem perfil não posta nada e só diz
-"not configured" num log. O comando recusa sem ele, e o `doctor` confere os
-dois.
+#### Se algum dia mudar de ideia
 
-Não precisa reiniciar o bot: o render roda em subprocesso e relê o config.
+Existe o caminho automático via upload-post.com, e ele **custa**: o plano
+grátis dá 10 uploads/mês e não inclui TikTok, contra os ~60 vídeos/mês desta
+cadência — ou seja, US$ 16 a 24/mês. Ligar é um comando:
 
-**O que custa.** O plano gratuito dá **10 uploads/mês, 2 perfis, e não inclui
-TikTok**. A cadência padrão faz ~60 vídeos/mês, então o grátis não serve: é o
-**Basic, US$ 24/mês** (ou US$ 16/mês no anual) para uploads ilimitados e
-TikTok. Se não quiser pagar, deixe a publicação desligada — o vídeo chega no
-Telegram e você posta.
+```bash
+.venv/bin/python -m growth config \
+  --publish-key '<chave>' --publish-user '<perfil>' \
+  --publish-platform tiktok --publish-platform youtube
+```
 
-**Por que essa chave não dá para eu criar.** Ela autoriza acesso às *suas*
-contas. Isso é autorização, não configuração, e nenhum código concede no seu
-lugar. É o único passo que sobrou e é irredutível.
-
-**O custo editorial, dito uma vez.** A seção 3 do `docs/MONETIZACAO.md`
-registra que a detecção de conteúdo produzido em massa é em nível de **canal**,
-e que alguém ter opinião sobre cada vídeo antes de subir é o que separa um canal
-que sobrevive. Ligar isso troca essa revisão por independência total. O
-`/review` continua existindo se você quiser olhar depois.
-
-Limites das plataformas que importam aqui: o TikTok aceita **15 posts/dia** por
-conta (a cadência usa 1), e o YouTube exige título — o motor manda, com
-fallback.
+A chave sai de `app.upload-post.com/api-keys` e o perfil é criado em
+`app.upload-post.com/manage-users`; os dois são obrigatórios, porque o motor
+testa os dois. Vale lembrar o que a seção 3 do `docs/MONETIZACAO.md` registra:
+a detecção de conteúdo produzido em massa é em nível de canal, e alguém ter
+opinião sobre cada vídeo antes de subir é o que separa um canal que sobrevive.
+Postar à mão não é só mais barato.
 
 ### 3. Lote agendado durante um `/run` espera, não enfileira
 

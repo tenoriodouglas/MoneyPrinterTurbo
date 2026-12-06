@@ -669,13 +669,41 @@ class GrowthBot:
         if not path.is_file():
             return False
         try:
-            return bool(self.client.send_video(chat_id, path, caption))
+            sent = bool(self.client.send_video(chat_id, path, caption))
         except (BotError, requests.RequestException) as exc:
             self._say(
                 chat_id,
                 f"⚠️ Não consegui enviar {html.escape(path.name)}: {html.escape(str(exc))}",
             )
             return False
+        if sent:
+            self._send_caption(chat_id, caption)
+        return sent
+
+    def _send_caption(self, chat_id: int, caption: str) -> None:
+        """Repeat the caption as its own tap-to-copy message.
+
+        It already rides along as the video's Telegram caption, which is the
+        wrong shape for the job: a media caption is awkward to select on a
+        phone and Telegram truncates it at 1024 characters. Posting is done by
+        hand, twice a day, from that phone -- so the caption has to be one tap
+        from the clipboard, and <code> is what Telegram renders that way.
+
+        Never fails the delivery: the video is already there, and a caption
+        that did not arrive is in captions.txt on the server either way.
+        """
+        text = (caption or "").strip()
+        if not text:
+            return
+        # Telegram's own ceiling for a message is 4096; the fence and the line
+        # above it need room, and a caption this long is a bug upstream anyway.
+        if len(text) > 3500:
+            text = text[:3500].rstrip() + "…"
+        self._say(
+            chat_id,
+            "📋 <b>Legenda pra postar</b> — toca pra copiar:\n"
+            f"<pre>{html.escape(text)}</pre>",
+        )
 
     def _deletion_setting(self) -> bool | None:
         """The delete-after-send setting as the file has it, or None when the
