@@ -305,34 +305,56 @@ nem dispara um lote duas vezes.
 
 Quatro coisas que isto **não** faz, e vale saber antes de contar com elas.
 
-### 1. As pastas de trilha estão vazias, e é o maior buraco
+### 1. A trilha é sintetizada, não comprada
 
-`resource/songs/dark/` e `resource/songs/mystery/` têm só um `.gitkeep`. Os
-quatro packs de horror apontam para essas duas pastas — e **nenhum dos quatro
-tem trilha própria hoje**. Todos caem no acervo embutido de 29 arquivos, que são
-a mesma textura renderizada 29 vezes: o sorteio é aleatório no código e não soa
-aleatório no ouvido. A música por tema, que é metade da identidade desses
-canais, está declarada e não faz nada.
+`resource/songs/dark/`, `mystery/` e `calm/` já vêm com 15 faixas geradas por
+`tools/make_ambient_beds.py` — soma de senoides, sem material de terceiros,
+logo sem licença e sem risco de Content ID. Medido: `dark` e `mystery` em modo
+**menor** com brilho de 79 a 173 Hz contra a mediana de 541 Hz do acervo
+antigo, e crest entre 3,1 e 4,3, ou seja nenhum transiente — os prompts dos
+packs proíbem susto e a música obedece à mesma regra.
 
-**É a coisa de maior impacto que você pode fazer à mão hoje**, e é copiar
-arquivos para duas pastas. O `resource/songs/README.md` tem as fontes, as
-licenças que servem e as que não servem (`-NC` não serve) e o aviso sobre
-Content ID, que é o que de fato tira o dinheiro. Um pack apontando para pasta
-vazia não quebra: emite só um aviso e segue no acervo genérico.
+São drones: graves, lentos, sem chegar a lugar nenhum. É o que o gênero pede e
+é honestamente o teto do que senoide faz. Se você quiser instrumentação de
+verdade — cello tocado, caixinha de música desafinada — é comprar ou licenciar
+e jogar na pasta; as seções do `resource/songs/README.md` continuam valendo.
 
-As 29 faixas do acervo antigo **não resolvem**, e isso está medido, não
-suposto: todas as 29 estão em modo **maior** (zero em menor) e o brilho delas
-cabe num intervalo de 491 a 566 Hz, desvio de 19 Hz — um timbre só. Terror pede
-harmonia menor ou não resolvida. A seção 7 do `resource/songs/README.md` tem os
-números e como reproduzi-los.
+`upbeat/` segue vazia de propósito: aquele humor pede movimento rítmico, que
+drone não faz, e as 29 faixas do acervo são em maior e servem ali. O `doctor`
+não reclama dessa.
 
-### 2. Nada é publicado automaticamente
+### 2. Publicar sozinho: o único passo que depende de você
 
-De propósito. O vídeo chega no celular; **quem posta é você**. Não há
-integração com TikTok nem com YouTube, e o motivo está na seção 3 do
-`docs/MONETIZACAO.md`: a detecção de conteúdo produzido em massa é em nível de
-canal, e o que separa um canal que sobrevive de um que cai é alguém ter opinião
-sobre cada vídeo antes de ele subir.
+O motor **já cross-posta** um render terminado (`app/services/task.py`), e é um
+comando para ligar:
+
+```bash
+.venv/bin/python -m growth config \
+  --publish-key '<chave-do-upload-post.com>' \
+  --publish-platform tiktok --publish-platform youtube
+```
+
+Daí em diante nada mais passa pela sua mão: o lote sai no horário, renderiza,
+chega no Telegram e sobe nas plataformas.
+
+**Por que essa chave não dá para eu criar.** Ela autoriza acesso às *suas*
+contas de TikTok, Instagram e YouTube — você conecta cada uma em
+upload-post.com uma vez. Isso é autorização, não configuração, e nenhum código
+pode conceder no seu lugar. É o único passo que sobrou, e é irredutível.
+
+O `doctor` mostra o estado disso e exatamente o que falta:
+
+```
+[ warn ] publishing   off: videos arrive in the chat and you post them by hand
+             -> python -m growth config --publish-key <key-from-upload-post.com>
+```
+
+**O custo, dito uma vez.** A seção 3 do `docs/MONETIZACAO.md` registra que a
+detecção de conteúdo produzido em massa é em nível de **canal**, e que o que
+separa um canal que sobrevive de um que cai é alguém ter opinião sobre cada
+vídeo antes de subir. Ligar a publicação automática troca essa revisão por
+independência total. A escolha é sua; o `/review` continua existindo se você
+quiser olhar depois.
 
 ### 3. Lote agendado durante um `/run` espera, não enfileira
 

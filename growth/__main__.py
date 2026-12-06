@@ -86,13 +86,24 @@ def _cmd_config(args: argparse.Namespace) -> int:
         image_key=args.image_key,
         telegram_token=args.telegram_token,
         telegram_users=args.telegram_user,
+        publish_key=args.publish_key,
+        publish_user=args.publish_user,
+        publish_platforms=args.publish_platform,
     )
     backup = apply_updates(updates)
     print("updated config.toml:")
     for key, value in updates.items():
-        # Keys are masked so a terminal recording never captures one.
-        shown = mask(value[0]) if isinstance(value, list) else value
-        shown = mask(shown) if key.endswith("_api_key") else shown
+        # Masked by what the KEY is, not by what the value looks like. Masking
+        # every list masked the platform names too, so `--publish-platform
+        # tiktok` printed "******" and read as a secret that had gone in wrong.
+        secret = key.endswith(("_api_key", "_api_keys", "_token"))
+        if isinstance(value, list):
+            shown = ", ".join(mask(str(item)) if secret else str(item) for item in value)
+            shown = f"[{shown}]"
+        elif isinstance(value, bool):
+            shown = "true" if value else "false"
+        else:
+            shown = mask(str(value)) if secret else value
         print(f"  {key} = {shown}")
     print(f"\nbackup: {backup.name}")
     print("\nverify it:\n  python -m growth doctor")
@@ -458,36 +469,46 @@ _TASK_DIR_PATTERN = re.compile(
 )
 
 
-def _tree_stats(path: Path) -> tuple[int, float]:
-    """Apparent bytes and the newest mtime anywhere in a tree, in one walk.
+def _tree_newest(path: Path) -> float:
+    """The newest mtime anywhere in a tree. Decides whether it may be deleted.
 
-    cleanup.py sizes a tree the same way but keeps that private, and it has no
-    mtime of its own to offer. Both numbers come from one walk because the
-    second one decides whether the first may be deleted, and two walks could
-    disagree. Symlinks count as the link and are never followed, so a link out
-    of the tree neither inflates the size nor votes on how live it is.
+    The SIZE is not computed here. It used to be, with a plain sum of
+    st_size, while the delete reported its bytes through
+    cleanup._tree_bytes -- which discounts hard links and measures what the
+    filesystem actually releases. The two disagreed in the same run: a dry
+    run offering to free 1.0 MB, then `--yes` reporting 0.0 MB freed, for the
+    same directory. The dry run is what an operator reads before deciding, so
+    both numbers now come from the one function that gets it right.
+
+    Symlinks count as the link and are never followed, so a link out of the
+    tree does not vote on how live it is.
     """
     try:
         info = path.lstat()
     except OSError:
-        return 0, 0.0
+        return 0.0
     newest = info.st_mtime
     if path.is_symlink() or not path.is_dir():
-        return info.st_size, newest
+        return newest
 
-    total = 0
     for parent, directories, files in os.walk(path, followlinks=False):
         for name in (*directories, *files):
             try:
                 info = os.lstat(os.path.join(parent, name))
             except OSError:
-                # Vanished mid-walk: not ours to count, and a tree that is
-                # changing under us is exactly what the mtime guard catches.
+                # Vanished mid-walk: a tree changing under us is exactly what
+                # the mtime guard is for.
                 continue
             newest = max(newest, info.st_mtime)
-            if not os.path.isdir(os.path.join(parent, name)):
-                total += info.st_size
-    return total, newest
+    return newest
+
+
+def _tree_stats(path: Path) -> tuple[int, float]:
+    """Releasable bytes and the newest mtime, from the same source the delete
+    will report."""
+    from growth.cleanup import tree_bytes
+
+    return tree_bytes(path), _tree_newest(path)
 
 
 def _ledger_by_task() -> dict[str, dict[str, Any]]:
@@ -641,6 +662,13 @@ def _cmd_prune(args: argparse.Namespace) -> int:
         print(f"{held} directory(ies) still active or newer than that, left alone")
     if args.yes:
         print(f"freed {_mb(freed)}")
+        # Delivery removes the video and leaves the dated folder it sat in,
+        # one per pack per day, and nothing else collects those.
+        from growth.cleanup import purge_empty_dirs
+
+        empty = purge_empty_dirs()
+        if empty:
+            print(f"removed {empty} empty folder(s) left behind by delivery")
         print("\ndisk after:")
         for line in _disk_lines(disk_report()):
             print(line)
@@ -685,6 +713,24 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         metavar="USER_ID",
         help="telegram user allowed to drive the bot; repeat for more than one",
+    )
+    configure.add_argument(
+        "--publish-key",
+        help=(
+            "api key from upload-post.com; turns on automatic posting to the "
+            "accounts you connected there, which is the last step nothing but "
+            "you can take"
+        ),
+    )
+    configure.add_argument(
+        "--publish-user",
+        help="your upload-post.com profile name, if it is not the default",
+    )
+    configure.add_argument(
+        "--publish-platform",
+        action="append",
+        metavar="NAME",
+        help="where to post; repeat for more, e.g. --publish-platform tiktok",
     )
     configure.set_defaults(func=_cmd_config)
 

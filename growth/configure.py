@@ -35,7 +35,12 @@ def _toml_string(value: str) -> str:
     return f'"{escaped}"'
 
 
-def _toml_value(value: str | list[str]) -> str:
+def _toml_value(value: str | bool | list[str]) -> str:
+    # bool before the list check and before _toml_string: quoted, `false`
+    # becomes the string "false", which every truthiness test in the engine
+    # reads as ON. A flag that cannot be switched off is worse than no flag.
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, list):
         return "[" + ", ".join(_toml_string(item) for item in value) + "]"
     return _toml_string(value)
@@ -155,7 +160,7 @@ def _looks_like_a_placeholder(value: str) -> bool:
     return any(word in lowered for word in _PLACEHOLDER_WORDS)
 
 
-def set_app_values(text: str, updates: dict[str, str | list[str]]) -> str:
+def set_app_values(text: str, updates: dict[str, str | bool | list[str]]) -> str:
     """Rewrite the given keys inside [app], leaving the rest of the file alone."""
     if not updates:
         return text
@@ -209,7 +214,7 @@ def mask(value: str) -> str:
 
 
 def apply_updates(
-    updates: dict[str, str | list[str]], config_path: Path | None = None
+    updates: dict[str, str | bool | list[str]], config_path: Path | None = None
 ) -> Path:
     """Back up config.toml, rewrite the given keys, and verify it still parses."""
     path = config_path or CONFIG_PATH
@@ -244,9 +249,12 @@ def build_updates(
     image_key: str | None = None,
     telegram_token: str | None = None,
     telegram_users: list[str] | None = None,
-) -> dict[str, str | list[str]]:
+    publish_key: str | None = None,
+    publish_user: str | None = None,
+    publish_platforms: list[str] | None = None,
+) -> dict[str, str | bool | list[str]]:
     """Validate the requested changes and map them to config keys."""
-    updates: dict[str, str | list[str]] = {}
+    updates: dict[str, str | bool | list[str]] = {}
 
     if pexels:
         updates["pexels_api_keys"] = [clean_key(pexels, "pexels")]
@@ -313,9 +321,37 @@ def build_updates(
         if image_key:
             updates["openai_image_api_keys"] = [clean_key(image_key, "image")]
 
+    # Publishing. The engine already cross-posts a finished render when these
+    # are set (app/services/task.py), so this is the last human step in the
+    # whole pipeline -- and it is one, because an api key tied to the owner's
+    # own TikTok, Instagram and YouTube accounts is authorisation, not
+    # configuration. Nothing else can grant it on his behalf.
+    if publish_user and not publish_key:
+        raise ConfigError("--publish-user needs --publish-key")
+    if publish_platforms and not publish_key:
+        raise ConfigError("--publish-platforms needs --publish-key")
+    if publish_key:
+        updates["upload_post_api_key"] = clean_key(publish_key, "upload-post")
+        # Both flags together, because either alone does nothing: the engine
+        # checks is_configured() AND auto_upload before it posts anything.
+        updates["upload_post_enabled"] = True
+        updates["upload_post_auto_upload"] = True
+        if publish_user:
+            updates["upload_post_username"] = publish_user.strip()
+        if publish_platforms:
+            known = {"tiktok", "instagram", "youtube", "facebook", "linkedin", "threads", "x"}
+            wanted = [p.strip().lower() for p in publish_platforms if p.strip()]
+            unknown = sorted(set(wanted) - known)
+            if unknown:
+                raise ConfigError(
+                    f"unknown platform(s): {', '.join(unknown)}; "
+                    f"known: {', '.join(sorted(known))}"
+                )
+            updates["upload_post_platforms"] = wanted
+
     if not updates:
         raise ConfigError(
             "nothing to set; pass --pexels, --llm, --llm-key, --llm-model, "
-            "--niche or --telegram-token"
+            "--niche, --telegram-token or --publish-key"
         )
     return updates

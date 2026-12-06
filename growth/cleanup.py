@@ -60,6 +60,30 @@ _TASK_ID_PATTERN = re.compile(
 )
 
 
+def _released(info: os.stat_result) -> int:
+    """What removing this file actually gives back to the filesystem.
+
+    st_blocks where the platform reports it, st_size otherwise. The two differ
+    for a sparse file -- a 100 MB preallocated or truncated download, which an
+    interrupted ffmpeg output is one way to produce, holds 0 blocks and
+    releases nothing -- and a plain st_size sum reported its full size as
+    reclaimed. Same direction as the reflink case the docstring below admits
+    to, but unbounded.
+    """
+    blocks = getattr(info, "st_blocks", None)
+    if blocks is None:
+        return info.st_size
+    # Capped at the apparent size: a filesystem storing metadata inline, or
+    # rounding up to a block, must not make a 30-byte file report 4 KB.
+    return min(info.st_size, blocks * 512)
+
+
+def tree_bytes(path: Path) -> int:
+    """Public name for _tree_bytes, so the prune command's dry run and its
+    delete report the same number from the same code."""
+    return _tree_bytes(path)
+
+
 def _tree_bytes(path: Path) -> int:
     """Bytes that removing this file or tree would actually release.
 
@@ -87,10 +111,14 @@ def _tree_bytes(path: Path) -> int:
     except OSError:
         return 0
     if path.is_symlink():
-        return info.st_size
+        # Through _released like everything else, so the top-level branch and
+        # the walk below cannot disagree about the same link. On Linux a short
+        # target is stored inside the inode, so the honest answer is usually
+        # zero: removing the link gives no blocks back.
+        return _released(info)
     if not path.is_dir():
         # Another link elsewhere means this delete releases nothing.
-        return 0 if info.st_nlink > 1 else info.st_size
+        return 0 if info.st_nlink > 1 else _released(info)
 
     # (device, inode) -> size, links found in the tree, links on the filesystem.
     found: dict[tuple[int, int], tuple[int, int, int]] = {}
@@ -106,7 +134,7 @@ def _tree_bytes(path: Path) -> int:
             if S_ISDIR(info.st_mode):
                 continue
             key = (info.st_dev, info.st_ino)
-            size, seen, links = found.get(key, (info.st_size, 0, info.st_nlink))
+            size, seen, links = found.get(key, (_released(info), 0, info.st_nlink))
             found[key] = (size, seen + 1, links)
 
     return sum(
@@ -305,6 +333,49 @@ def _is_regular_file(path: Path) -> bool:
     except OSError as exc:
         logger.warning(f"cleanup refused an unreadable delivered file {path}: {exc}")
         return False
+
+
+def purge_empty_dirs() -> int:
+    """Remove directories under the removable roots that hold nothing.
+
+    Delivery removes the video but leaves the dated folder it sat in, and the
+    rotation makes one per pack per day, so a box producing twice a day
+    accumulates empty directories forever -- nothing else collects them,
+    because every other path here is keyed on a task id or a ledger row.
+
+    Only EMPTY ones, deepest first, and never a root. Returns how many went.
+    Directories hold no content, so this frees inodes rather than bytes and
+    reports a count rather than a size.
+    """
+    removed = 0
+    for root in REMOVABLE_ROOTS:
+        if not root.is_dir():
+            continue
+        try:
+            # Deepest first, so a folder emptied by removing its children
+            # becomes removable in the same pass.
+            walked = sorted(
+                (Path(parent) for parent, _, _ in os.walk(root, followlinks=False)),
+                key=lambda path: len(path.parts),
+                reverse=True,
+            )
+        except OSError as exc:
+            logger.warning(f"could not scan {root} for empty directories: {exc}")
+            continue
+        for folder in walked:
+            if folder == root or folder.is_symlink():
+                continue
+            try:
+                # rmdir refuses a non-empty directory itself, which is the
+                # guarantee that matters: no check-then-act race can make this
+                # take something that has content.
+                folder.rmdir()
+                removed += 1
+            except OSError:
+                continue
+    if removed:
+        logger.info(f"cleanup removed {removed} empty directory(ies)")
+    return removed
 
 
 def disk_report() -> dict[str, int]:

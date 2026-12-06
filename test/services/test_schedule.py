@@ -276,6 +276,33 @@ class TestNoDoubleFireAndNoBacklog(ScheduleCase):
         self.clock.advance(DEFAULT_INTERVAL - 1)
         self.assertIsNone(schedule.claim(), "the backlog is dropped, not queued")
 
+    def test_two_processes_over_one_state_file_claim_one_slot_between_them(self):
+        """The RLock is per-instance, so it says nothing about a second
+        process. Two bots over one state file -- a systemd restart
+        overlapping, or someone running `python -m growth bot` beside the
+        service -- both read the state at construction and both claimed the
+        same slot, then fought over the position."""
+        first = self._schedule()
+        second = self._schedule()
+        claims = [first.claim(), second.claim()]
+        self.assertEqual(
+            sum(1 for slot in claims if slot is not None),
+            1,
+            "both processes claimed the same slot",
+        )
+
+    def test_a_claim_by_another_process_moves_this_one_along(self):
+        """And the rotation does not repeat: the second process has to see the
+        first one's claim, or the next video is the pack that just ran."""
+        first = self._schedule()
+        second = self._schedule()
+        taken = first.claim()
+        self.assertIsNotNone(taken)
+        self.clock.advance(DEFAULT_INTERVAL)
+        following = second.claim()
+        self.assertIsNotNone(following)
+        self.assertNotEqual(following.niche_id, taken.niche_id)
+
     def test_the_catch_up_cap_is_the_constant_and_not_a_comment(self):
         """The assertion above pins the value; this pins the LINK between the
         value and the behaviour. The constant used to be documentation only --

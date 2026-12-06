@@ -1,5 +1,24 @@
 # Trilhas de fundo (BGM) — pastas de humor
 
+> **As pastas `dark/`, `mystery/` e `calm/` já estão preenchidas.** Não há
+> nada a fazer aqui. As 15 faixas foram **sintetizadas** por
+> `tools/make_ambient_beds.py` — soma de senoides, nenhum material de
+> terceiros, então sem licença, sem atribuição e sem risco de Content ID
+> (veja a seção 4, que é o que de fato tira dinheiro).
+>
+> Medidas, não supostas: `dark` e `mystery` saem em **modo menor** com brilho
+> de 79 a 173 Hz, contra a mediana de 541 Hz do acervo antigo; `calm` fica em
+> quintas abertas sem terça, sem se comprometer com nenhum modo. Crest factor
+> entre 3,1 e 4,3 — nenhum transiente, nenhum susto, como os prompts dos packs
+> exigem. Reproduza com `python tools/make_ambient_beds.py --measure`.
+>
+> `upbeat/` segue vazia **de propósito**: aquele humor pede movimento rítmico,
+> que drone de senoide não faz, e as 29 faixas do acervo são em maior e
+> servem genuinamente ali. O `doctor` não reclama disso.
+>
+> Se quiser trocar por música comprada ou licenciada, as seções abaixo
+> continuam valendo: basta pôr os arquivos na pasta.
+
 > Este é o único arquivo em português do diretório. Ele é para o dono do repo,
 > não para o código.
 

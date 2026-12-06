@@ -63,6 +63,7 @@ import json
 import os
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -147,6 +148,9 @@ class Schedule:
         self._lock = threading.RLock()
         self._default_enabled = bool(default_enabled)
         self._state = self._load(default_chat_id)
+        # mtime of the state as loaded, so _reload_if_changed can tell a
+        # claim by another process from this instance's own writes.
+        self._loaded_at = 0.0
 
     # -- persistence -------------------------------------------------------
 
@@ -227,6 +231,11 @@ class Schedule:
                 # the double-fire this module promises not to do.
                 os.fsync(handle.fileno())
             os.replace(temp, self._path)
+            # Our own write must not look like somebody else's.
+            try:
+                self._loaded_at = self._path.stat().st_mtime
+            except OSError:
+                pass
         except (OSError, ValueError) as exc:
             logger.warning(f"could not save schedule state: {exc}")
             # The temp file is already written when os.replace is what failed,
@@ -235,6 +244,57 @@ class Schedule:
                 temp.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    @contextmanager
+    def _across_processes(self):
+        """Hold an exclusive lock on a sibling of the state file, if possible.
+
+        Degrades to doing nothing rather than failing. flock is unavailable on
+        Windows and unreliable on some network filesystems, and the cost of
+        going without is one duplicated video; the cost of raising here would
+        be no videos at all. A lock file of its own, not the state file,
+        because os.replace swaps that file out from under any handle on it.
+        """
+        handle = None
+        try:
+            import fcntl
+
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(self._path.with_suffix(".lock"), "a+")
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except Exception as exc:  # no fcntl, no disk, a filesystem without it
+            logger.debug(f"claiming without a cross-process lock: {exc}")
+            if handle is not None:
+                handle.close()
+                handle = None
+        try:
+            yield
+        finally:
+            if handle is not None:
+                try:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                finally:
+                    handle.close()
+
+    def _reload_if_changed(self) -> None:
+        """Pick up a claim another process made since this one started.
+
+        Only the fields a claim moves, and only when the file is newer than
+        what is held: the chat's own settings (the interval, the chat id)
+        belong to this process and must not be clobbered by a stale file.
+        """
+        try:
+            stamp = self._path.stat().st_mtime
+        except OSError:
+            return
+        if stamp <= self._loaded_at:
+            return
+        fresh = self._load(int(self._state["chat_id"]))
+        for key in ("position", "last_run", "last_niche"):
+            self._state[key] = fresh[key]
+        self._loaded_at = stamp
 
     # -- settings ----------------------------------------------------------
 
@@ -346,9 +406,20 @@ class Schedule:
         Claiming advances the rotation and resets the clock in the same locked
         step, so two ticks cannot start the same slot twice, and a render that
         fails does not pin the rotation to the pack that failed.
+
+        The lock is per-instance, so it says nothing about a SECOND PROCESS.
+        Two bots over one state file -- a systemd restart overlapping, or
+        someone running `python -m growth bot` beside the service -- both read
+        the state at construction and both claimed the same slot. The file
+        lock below is what makes that not happen; see _across_processes.
         """
         packs = self._packs()
-        with self._lock:
+        with self._across_processes(), self._lock:
+            # Re-read inside the file lock. The state in memory is from
+            # __init__, so another process that claimed since then is
+            # invisible without this -- and the whole point of the lock is to
+            # see its write.
+            self._reload_if_changed()
             if not self._state["enabled"]:
                 return None
             interval = float(self._state["interval_hours"]) * 3600

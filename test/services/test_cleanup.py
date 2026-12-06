@@ -138,10 +138,11 @@ class TestByteCountIsWhatWasFreed(CleanupCase):
         folder = self._task_dir({"final-1.mp4": 400})
         link = folder / "borrowed.mp4"
         link.symlink_to(victim)
-        # The link's own size is the length of the path it stores, which is all
-        # that is released. Directory inodes are not counted; see above.
-        expected = 400 + link.lstat().st_size
-        self.assertEqual(cleanup_module.purge_task(TASK_ID), expected)
+        # Only the real file. The link itself releases nothing: a short target
+        # is stored inside the inode, so there are no blocks to give back --
+        # which is why this counts the 400 and not 400 plus the length of the
+        # path string. Directory inodes are not counted either; see above.
+        self.assertEqual(cleanup_module.purge_task(TASK_ID), 400)
         self.assertTrue(victim.is_file())
 
     def test_a_hard_linked_file_frees_nothing_while_another_link_holds_it(self):
@@ -461,6 +462,38 @@ class TestSymlinkOutOfTheRootsIsNotFollowed(CleanupCase):
             0,
         )
         self.assertTrue(victim.is_file())
+
+
+class TestEmptyFoldersAreCollected(CleanupCase):
+    """Delivery removes the video and leaves the dated folder it sat in, one
+    per pack per day. Nothing else collects those: every other path in this
+    module is keyed on a task id or a ledger row."""
+
+    def test_empty_folders_go_and_the_roots_stay(self):
+        (self.delivered / "ghost-stories" / "2026-12-01").mkdir(parents=True)
+        (self.delivered / "ghost-stories" / "2026-12-02").mkdir()
+        self.assertEqual(cleanup_module.purge_empty_dirs(), 3)
+        self.assertTrue(self.delivered.is_dir(), "it removed a root")
+        self.assertTrue(self.tasks.is_dir(), "it removed a root")
+
+    def test_a_folder_with_anything_in_it_survives(self):
+        day = self.delivered / "ghost-stories" / "2026-12-01"
+        day.mkdir(parents=True)
+        (day / "captions.txt").write_text("the caption", encoding="utf-8")
+        cleanup_module.purge_empty_dirs()
+        self.assertTrue((day / "captions.txt").is_file())
+
+    def test_it_does_not_follow_a_link_out_of_the_roots(self):
+        """An empty directory outside the roots, reached through a link inside
+        one, is not this command's to remove."""
+        outside = self.outside / "someone-elses-empty-folder"
+        outside.mkdir()
+        (self.delivered / "shortcut").symlink_to(outside)
+        cleanup_module.purge_empty_dirs()
+        self.assertTrue(outside.is_dir(), "it reached outside the roots")
+
+    def test_it_frees_nothing_when_there_is_nothing_to_free(self):
+        self.assertEqual(cleanup_module.purge_empty_dirs(), 0)
 
 
 class TestTaskIdIsNotAPath(CleanupCase):

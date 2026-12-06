@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from growth.configure import as_bool, load_app_config
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SUPPORTED_PYTHON = {(3, 11), (3, 12), (3, 13)}
 # Network probes are diagnostics, not work: none of them should be able to
@@ -30,6 +32,10 @@ MIN_FREE_GB = 5
 # instead (sonilo.get_api_key, elevenlabs_music.get_api_key). Mirrored rather
 # than imported because app.services.task pulls in moviepy and every provider
 # SDK, and a local check has to run with no engine configuration at all.
+# A mood served on purpose by the 29 tracks in resource/songs, rather than by
+# a folder of its own. See the comment in _check_pack_music.
+LIBRARY_MOODS = frozenset({"upbeat"})
+
 MUSIC_PROVIDER_KEYS = {
     "sonilo": ("app", "sonilo_api_key", "SONILO_API_KEY"),
     "elevenlabs": ("elevenlabs", "api_key", "ELEVENLABS_API_KEY"),
@@ -291,6 +297,18 @@ def _check_pack_music() -> Check:
         else:
             silent.setdefault((style.mood, "has no folder"), []).append(pack)
 
+    # Moods whose fallback is the right music, not a gap. The 29 built-in
+    # tracks are all in a major key with a mid-bright timbre (measured;
+    # resource/songs/README.md section 7), which is what "upbeat" wants and
+    # the reason no bed was synthesised for it: a drone pretending to have
+    # forward motion would be worse than the library that genuinely has it.
+    # Reported in the OK line instead, so an empty folder here does not read
+    # as a chore nobody has done.
+    by_design = {mood for mood, _ in silent if mood in LIBRARY_MOODS}
+    silent = {
+        key: packs for key, packs in silent.items() if key[0] not in LIBRARY_MOODS
+    }
+
     if fails:
         detail = _first_few([text for text, _ in fails])
         # Counted rather than left for the next run: fixing the key would
@@ -321,6 +339,8 @@ def _check_pack_music() -> Check:
         parts.append(f"billed per video: {_first_few(paid)}")
     if filled:
         parts.append(f"tracks in {', '.join(sorted(filled))}")
+    if by_design:
+        parts.append(f"{', '.join(sorted(by_design))} uses the built-in songs by design")
     return Check(
         "music", OK,
         "; ".join(parts)[:200] or "no pack sets [music]; renders use the built-in songs",
@@ -593,6 +613,52 @@ def _check_schedule() -> Check:
     )
 
 
+def _check_publishing() -> Check:
+    """Whether a finished video posts itself, and what is missing if not.
+
+    This is the one step in the chain nothing but the owner can take: an
+    upload-post.com key is authorisation for his own TikTok, Instagram and
+    YouTube accounts, and no amount of code can grant it on his behalf. So
+    the check's job is to say so precisely rather than to nag --- not
+    configured is a WARN, because the pipeline is complete without it and the
+    video still arrives on his phone.
+    """
+    app_config = load_app_config() or {}
+    key = str(app_config.get("upload_post_api_key", "") or "").strip()
+    enabled = as_bool(app_config.get("upload_post_enabled"), default=False)
+    auto = as_bool(app_config.get("upload_post_auto_upload"), default=False)
+    platforms = app_config.get("upload_post_platforms") or []
+    if isinstance(platforms, str):
+        platforms = [platforms]
+    where = ", ".join(str(p) for p in platforms) or "nowhere"
+
+    if not key:
+        return Check(
+            "publishing", WARN,
+            "off: videos arrive in the chat and you post them by hand",
+            "python -m growth config --publish-key <key-from-upload-post.com>",
+        )
+    # Both flags matter: the engine checks is_configured() AND auto_upload
+    # before it posts, so one without the other is a key that does nothing.
+    if not enabled or not auto:
+        missing = []
+        if not enabled:
+            missing.append("upload_post_enabled")
+        if not auto:
+            missing.append("upload_post_auto_upload")
+        return Check(
+            "publishing", WARN,
+            f"a key is set but {' and '.join(missing)} is off, so nothing posts",
+            "python -m growth config --publish-key <same-key> sets both",
+        )
+    if not platforms:
+        return Check(
+            "publishing", WARN, "on, but no platform is listed, so nothing posts",
+            "python -m growth config --publish-key <key> --publish-platform tiktok",
+        )
+    return Check("publishing", OK, f"on: every finished video posts to {where}")
+
+
 _LOCAL_CHECKS = (
     _check_python,
     _check_ffmpeg,
@@ -603,6 +669,7 @@ _LOCAL_CHECKS = (
     _check_pack_music,
     _check_rotation,
     _check_schedule,
+    _check_publishing,
 )
 _NETWORK_CHECKS = (_check_llm, _check_materials, _check_voice)
 
