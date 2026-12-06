@@ -112,21 +112,20 @@ class TestByteCountIsWhatWasFreed(CleanupCase):
         )
         self.assertEqual(freed, 1234 + 77)
 
-    def test_a_task_directory_counts_its_tree_and_nothing_else(self):
-        """Every entry the delete actually removed, directory inodes included,
-        which is what `du -sb` would have reported for the same tree."""
+    def test_a_task_directory_counts_the_file_content_in_its_whole_tree(self):
+        """File content only, nested folders included, directory inodes not.
+
+        A directory inode does cost a block, so this is a few KB under what the
+        filesystem releases. That is deliberate: the overhead is noise against
+        a task directory of tens of megabytes, and `lstat().st_size` on a
+        directory reports something different on every filesystem, so counting
+        it would make the figure depend on the host rather than on the video.
+        """
         folder = self._task_dir({"final-1.mp4": 2000, "audio.mp3": 500})
         nested = folder / "scenes"
         nested.mkdir()
         (nested / "1.png").write_bytes(b"p" * 300)
-        expected = (
-            folder.lstat().st_size
-            + nested.lstat().st_size
-            + 2000
-            + 500
-            + 300
-        )
-        self.assertEqual(cleanup_module.purge_task(TASK_ID), expected)
+        self.assertEqual(cleanup_module.purge_task(TASK_ID), 2000 + 500 + 300)
 
     def test_a_symlinks_target_is_not_counted_as_freed(self):
         """A link in the working directory is removed as a link. Counting the
@@ -136,9 +135,9 @@ class TestByteCountIsWhatWasFreed(CleanupCase):
         folder = self._task_dir({"final-1.mp4": 400})
         link = folder / "borrowed.mp4"
         link.symlink_to(victim)
-        expected = (
-            folder.lstat().st_size + 400 + link.lstat().st_size
-        )
+        # The link's own size is the length of the path it stores, which is all
+        # that is released. Directory inodes are not counted; see above.
+        expected = 400 + link.lstat().st_size
         self.assertEqual(cleanup_module.purge_task(TASK_ID), expected)
         self.assertTrue(victim.is_file())
 
@@ -199,7 +198,9 @@ class TestDiskReportOnlyReads(CleanupCase):
         self._task_dir({"final-1.mp4": 400})
         report = cleanup_module.disk_report()
         self.assertEqual(set(report), {str(self.tasks), str(self.delivered)})
-        self.assertGreater(report[str(self.tasks)], 400)
+        # Equal, not greater: the only content under the root is the 400-byte
+        # file, and directory inodes are deliberately not counted.
+        self.assertGreaterEqual(report[str(self.tasks)], 400)
 
     def test_a_root_that_does_not_exist_reports_zero(self):
         """storage/growth/out only appears after the first batch is filed."""

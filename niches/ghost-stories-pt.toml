@@ -43,6 +43,11 @@ angles = [
     "o-cético: a história contada por quem entrou sem acreditar",
     "origem-da-lenda: como o causo começou e o que ele foi ganhando pelo caminho",
     "a-regra: a regra local sobre uma porta, uma estrada ou uma hora, e o causo contado para fazer cumprir",
+    # The mirror of explicado-depois, and the one structure the other eight
+    # cannot produce: a script that is unresolved on purpose. The appetite for
+    # it is real, but only if the competing explanations are all given room
+    # rather than one being quietly rigged to win.
+    "nunca-resolvido: os relatos e as explicações lado a lado, sem fazer nenhuma delas ganhar",
 ]
 system_prompt = """
 Você escreve roteiros de narração, em português do Brasil, para um canal sem
@@ -112,21 +117,37 @@ banned_phrases = [
     "deixe seu like e comenta aí",
 ]
 # Brazilian legend, not the American haunted hotel: what this audience grew up
-# hearing is a school corridor, a dirt road, and the folklore of the interior.
+# hearing is a school corridor, a dirt road and a casarão with a record of its
+# own. Shapes of story rather than famous names, because the list reaches the
+# script model as subject matter and a row of proper nouns buys twelve videos
+# built the same way. Two deliberate limits. Folklore creatures and the rules
+# that bind them belong to the folk-horror pack, so the Mula sem Cabeça entry
+# that used to sit here is gone; what stays is a place, a spirit, a night and
+# an object. And the figure on the night road is written as a passenger taken
+# aboard - a visit from the dead - because the figure standing at the treeline
+# enforcing a rule is the other pack's, and the same story told twice splits
+# one audience instead of building two.
 seed_topics = [
     "a Loira do Banheiro e como a versão muda de escola para escola",
-    "uma figura parada no acostamento de uma estrada, e as versões contadas em estados diferentes",
-    "uma criatura do folclore do interior contada como aviso para quem anda à noite, como a Mula sem Cabeça ou o Boitatá",
+    "um passageiro que alguém diz ter levado no carro à noite, e a versão contada em cada trecho da estrada",
     "um casarão de fazenda antigo e os relatos de quem trabalhou nele por décadas",
     "a versão que a cidade conta contra a versão vendida ao turista",
     "um causo que uma explicação comum resolveu por inteiro",
     "um objeto que carregou a história de dono para dono",
     "uma regra local sobre uma porta, uma estrada ou uma hora, e o causo contado para fazer cumprir",
+    "um sanatório ou hospital antigo que fechou de uma vez, e o que descreve quem apagou a luz da última ala",
+    "um teatro antigo em que os relatos se juntam sempre na mesma poltrona, na mesma escada ou na mesma porta, e não no prédio inteiro",
+    "um farol no litoral em que os faroleiros se trocaram por décadas e o relato continuou o mesmo",
+    "um casarão colonial no meio de uma cidade que cresceu em volta dele, e os relatos de quem passou a ocupar o prédio depois",
+    "uma cidade de mineração que esvaziou, e os relatos de quem ficou morando nela",
 ]
 # Scene descriptions, not keywords: the image model draws what it is told, so
 # these describe a frame rather than a topic. They stay in ENGLISH like the
 # prompt template below, because the image model is what reads them; only the
-# narration is Portuguese.
+# narration is Portuguese. The last five are here because the eight above
+# cannot stand in for a ward, a stage, a lighthouse, a town facade or an
+# emptied mining street, and a dirt road shown while a theatre is described is
+# the exact mismatch the audience complains about.
 visual_terms = [
     "a long corridor of an old colonial school at night lit by one failing wall lamp",
     "an empty rocking chair on the veranda of an old farmhouse with the shutters closed",
@@ -136,6 +157,11 @@ visual_terms = [
     "an empty tiled school bathroom at night with one mirror and a dripping tap",
     "a small chapel on a hill in heavy mist with one window still lit",
     "a tall mirror in an unlit hallway reflecting an open doorway",
+    "rows of empty seats in an old opera house lit only by the glow from the orchestra pit",
+    "a disused hospital ward with iron bedframes and tall shuttered windows under a grey dawn",
+    "a lighthouse on a rocky tropical coast at night in heavy sea mist with one window still lit",
+    "the facade of a colonial townhouse at night on an empty cobbled street, one shuttered window lit",
+    "a steep cobbled street in an emptied mining town at night, lit by one lamp on a corner",
 ]
 
 [video]

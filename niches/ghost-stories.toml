@@ -38,6 +38,11 @@ angles = [
     "the-skeptic: the story as told by the person who walked in not believing it",
     "origin-of-the-legend: how the tale started, and what it picked up along the way",
     "the-rule: the local rule about a door, a road or an hour, and the story told to enforce it",
+    # The mirror of explained-later, and the one structure the other eight
+    # cannot produce: a script that is unresolved on purpose. The appetite for
+    # it is real, but only if the competing explanations are all given room
+    # rather than one being quietly rigged to win.
+    "never-settled: the accounts and the explanations laid side by side, with none of them made to win",
 ]
 system_prompt = """
 You write voiceover scripts for a faceless short-form channel about ghost
@@ -103,6 +108,12 @@ banned_phrases = [
     "the most haunted place on earth",
     "turn back now",
 ]
+# Shapes of story, not famous names. The list reaches the script model as
+# subject matter, so a row of proper nouns would buy ten videos built the same
+# way; naming a kind of building instead leaves the model free to pick the one
+# with the longest record. Hauntings and visits from the dead only - folklore
+# creatures and the rules that bind them are the folk-horror pack's lane, and
+# two channels telling the same story is one channel's audience split in half.
 seed_topics = [
     "a building with a century of accounts from the people who worked in it",
     "one night told hour by hour, from arrival to morning",
@@ -110,9 +121,18 @@ seed_topics = [
     "a legend that a later explanation fully accounted for",
     "an object that carried its story from owner to owner",
     "a rule about a road or a door, and the tale told to keep people to it",
+    "a hospital wing or sanatorium that emptied inside a single year, and what the last people out of it described",
+    "a theatre where the accounts gather around one seat, one stair or one door rather than the building",
+    "an isolated post such as a lighthouse, where the keepers were replaced again and again and the account was not",
+    "a ship, in dock or at sea, and the compartment the crew found reasons not to enter",
+    "two accounts of the same place a century apart, and the one detail both of them keep",
+    "a group who went out together for a single night, and the account of it nobody has been able to settle",
 ]
 # Scene descriptions, not keywords: the image model draws what it is told, so
-# these describe a frame rather than a topic.
+# these describe a frame rather than a topic. The last four are here because
+# the eight above cannot stand in for a ward, a stage, a deck or an open
+# snowfield, and a corridor shown while a ship is described is the exact
+# mismatch the audience complains about.
 visual_terms = [
     "a long hotel corridor at night lit by one failing wall lamp",
     "an empty rocking chair in a dim parlour with the heavy curtains drawn",
@@ -122,6 +142,10 @@ visual_terms = [
     "an old porcelain doll sitting upright on a shelf in a shuttered room",
     "a lighthouse on a cliff in heavy mist with one window still lit",
     "a tall mirror in an unlit hallway reflecting an open doorway",
+    "rows of empty seats in a dark theatre lit only by the glow from the orchestra pit",
+    "a disused hospital ward with iron bedframes and tall windows under a grey dawn",
+    "the empty deck of an old steel ship at night with mooring ropes and one lit porthole",
+    "a small canvas tent alone on an open snowfield at night with a lantern beside it",
 ]
 
 [video]

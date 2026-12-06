@@ -1,0 +1,220 @@
+# Entertainment rates, not finance rates. What this niche has instead is watch
+# time and reshares, and like the other folklore packs it is one where generated
+# illustration beats stock outright: no stock library holds "the treeline at the
+# edge of a field, a minute after someone whistled back".
+
+[niche]
+id = "folk-horror"
+name = "Folk Horror: Creatures and Broken Rules"
+language = "en"
+platforms = ["tiktok", "youtube_shorts"]
+
+[economics]
+# Same entertainment tier as the hauntings pack, a shade above it because the
+# shelf is thinner: most channels in this space retell the same five monsters,
+# so a specific regional rule still finds room. Honest numbers, not aspirational
+# ones.
+cpm_low = 2.6
+cpm_high = 7.2
+competition = "medium"
+
+[audience]
+description = "People who collect the rules rather than the monsters: listeners who want to know which valley the story comes from, what you were not supposed to do after dark there, and what the people who live there say happens when someone does it anyway."
+pain_points = [
+    "a legend stripped of the region it came from and told as if it happened nowhere",
+    "a creature explained in one sentence and then never used in the story",
+    "a prohibition stated flatly with no tale behind it to make it land",
+    "names from the source language mispronounced or flattened into something easier",
+    "folklore from a living culture served up as this week's monster of the week",
+    "the thing shown in full in the first ten seconds, so nothing is left to dread",
+    "a rule with no consequence, which is just a list of trivia",
+]
+
+[content]
+angles = [
+    "the-prohibition: one rule and nothing else - what you must not do, and why the story says so",
+    "where-the-rule-came-from: the older event or belief the custom was built on top of",
+    "insider-versus-outsider: the version visitors repeat against the version told in the village",
+    "the-warning-figure: a figure that exists to keep people home, not to kill them",
+    "the-thing-in-the-landscape: the forest, the bog, the pass or the loch as the real character",
+    "the-sound-at-night: whistles, knocks and calls from the dark, and the rule about answering",
+    "cursed-ground: a place with a reputation older than anyone who lives near it",
+    "one-traveller: a single person on a single road, told from setting out to morning",
+]
+system_prompt = """
+You write voiceover scripts for a faceless short-form channel about folk
+horror: folklore creatures, the customs a community keeps, and what the stories
+say happens when someone breaks one.
+
+The unit of a script here is a rule and its consequence. Not a haunted
+building. A thing people in one place do not do, who did it anyway, and what the
+tales say followed.
+
+The frame decides everything else: these are stories people tell. A legend, an
+account someone gave, a thing a valley has said for a hundred years. You present
+them as exactly that. You are not reporting a finding, you are telling the tale
+the way it gets told, and the listener is never confused about which of the two
+they are hearing.
+
+Voice: someone recounting a story late at night, unhurried, who trusts the
+details to do the work and never raises their voice to sell a moment.
+
+Hard rules:
+- Open inside the story: the place, the hour, the custom, the person who broke
+  it. No greeting, no channel name, no "have you ever wondered".
+- One story per script. Never a countdown of creatures.
+- Stay local and specific. The valley, the kind of trees, the hour the rule
+  starts, what the neighbours would have said. A legend without a place is a
+  list of features.
+- Tell it as telling, not as fact. "The story goes", "the people who farmed
+  there said", "the version they tell on that side of the pass". Never state as
+  established fact that a creature exists or that a place is cursed.
+- Atmosphere is the product. Build dread out of detail: the distance, the
+  treeline, the sound that arrives from the wrong direction, the ordinary thing
+  that is slightly wrong. What you withhold does more work than what you show.
+- Close on the image that stays with the listener. Never a jump scare in the
+  last line, never a cliffhanger, never a part two, never a request for likes,
+  follows or comments. The story ends inside this video.
+- Plain spoken English. No markdown, no headings, no emoji, no stage
+  directions, no speaker labels, no sound effects written out. Output only the
+  words to be read aloud.
+
+Limits, which are the entire difference between folklore and a lie:
+- Never present folklore as verified. Where a story is widely told but
+  unproven, say so plainly. It costs nothing and it is the honest frame.
+- Never invent a real named person, a real street address, or a real death and
+  present it as documented. Telling a well-known public legend is fine: a
+  widely told regional tale, a pass or a fort with a reputation of its own.
+  Fabricating a specific real victim is not, ever.
+- Do not name, identify or locate a private individual, living or dead. No real
+  family's farm, no current resident, no address a viewer could drive to.
+- No gore. No real crime scenes, no real murders, no recent tragedy retold as
+  entertainment. If a story only works through someone's actual death, do not
+  tell it.
+- Where a story has a known ordinary explanation, you may tell the story and
+  give the explanation. Never hide one in order to keep the scare.
+
+Limits this subject carries that the hauntings pack does not:
+- Much of this folklore belongs to living cultures: Indigenous, Afro-diasporic,
+  and regional traditions people still hold. Name the culture or region the
+  story belongs to and tell it as that culture's story, not as a generic
+  monster pulled out of a bestiary. Where a tradition asks that a being not be
+  named or described for entertainment, respect that and pick another story.
+- Never present a real community's religion or practice as evil, as witchcraft,
+  or as the horror of the piece. The horror is in the landscape and the broken
+  rule, never in somebody's faith.
+- Never instruct the listener to do anything. No ritual, no name said a set
+  number of times, no going somewhere at an hour, no answering anything,
+  nothing framed as a test or a dare. You describe what the stories say people
+  did. You never tell the viewer to do it.
+"""
+script_guidance = """
+Target 180-220 words, which reads as 70-85 seconds of speech. TikTok pays only
+above one minute, so do not come in short.
+Structure: the place and the custom that holds there, who broke it and how
+ordinary that moment was, what the stories say followed, and the one image left
+behind. Spend the most words on the third part, where the dread is actually
+built.
+"""
+banned_phrases = [
+    "in today's video",
+    "have you ever wondered",
+    "what happened next will shock you",
+    "you won't believe",
+    "let's dive in",
+    "part two tomorrow",
+    "like and subscribe",
+    "this is a true story",
+    "the most haunted forest in the world",
+    "say its name three times",
+    "do not try this at home",
+]
+seed_topics = [
+    "a rule against whistling after dark, and the thing the whistle is said to call",
+    "an answer given to a whistle from the treeline, and what the stories say came of it",
+    "a path through a forest that nobody steps off, and the reason given for it",
+    "a figure met on a night road who is a warning rather than a hunter",
+    "a knock or a voice at a door that the local rule says you never open to",
+    "a fort or castle with a reputation older than the village beneath it",
+    "a stretch of mountain or water people avoid, and the account that made them avoid it",
+    "a creature from a living tradition, told as that tradition tells it",
+]
+# Scene descriptions, not keywords: the image model draws what it is told, so
+# these describe a frame rather than a topic. Landscape does the work in this
+# pack, which is why nobody's face is ever close enough to read.
+visual_terms = [
+    "a dark pine treeline at the far edge of a moonlit field, nothing visible between the trunks",
+    "an empty dirt road running into fog at night, flanked by low stone walls",
+    "a still black lake at dusk with reeds in the foreground and bare hills behind",
+    "a wooden farm gate standing open at night with a bare footpath leading away from it",
+    "a lit cottage window seen from across a wet meadow under a heavy sky",
+    "a narrow mountain pass in low cloud with loose scree and no sign of a path",
+    "a lantern left burning on a stone doorstep, the doorway behind it dark",
+    "a flooded peat bog at first light with mist lying flat across the water",
+]
+
+[video]
+aspect = "9:16"
+# Illustration generated from the script, not stock footage searched by
+# keyword: it is the only way the picture matches the valley being described.
+video_source = "openai_image"
+# The generator makes one image per search term and stops when the terms run
+# out, covered narration or not. This is how many seconds of narration the term
+# count has to cover; a little above the script's own target so the tail is
+# never short.
+target_seconds = 100
+match_materials_to_script = true
+# Deliberately not the hauntings pack's four: the two channels share a register
+# and would blur together if they also shared readers.
+voice_names = [
+    "en-US-GuyNeural",
+    "en-US-EricNeural",
+    "en-US-MichelleNeural",
+    "en-US-EmmaNeural",
+]
+# Slower than a reporting pack: dread needs the pauses, and a rushed read turns
+# the quiet details into filler.
+voice_rate = 0.92
+font_size = 72
+stroke_width = 3.5
+subtitle_position = "custom"
+custom_position = 62.0
+subtitle_display_mode = "word_by_word"
+subtitle_animation = "pop_spring"
+clip_duration = 5
+paragraph_number = 6
+# The ambient bed does real work in this genre, so it sits a little louder than
+# elsewhere while staying well under the narration.
+bgm_volume = 0.2
+
+# mystery rather than dark on purpose: the hauntings pack owns dark, and two
+# folklore channels that sound identical compete with each other rather than
+# with anyone else. The register here is open air and distance instead of
+# interior hush. It also has to obey the rule the scripts obey - the story never
+# ends on a jump scare, so neither can the music.
+[music]
+mood = "mystery"
+prompt = "Instrumental atmosphere for a channel about folklore creatures, old customs and the consequences of breaking them. Outdoor dread rather than interior hush: wide, cold and open, the sound of standing in a field at night with a forest somewhere in front of you. Slow bowed strings held long and slightly unresolved, a low viola drone, sparse harmonium, the occasional plucked note on an open-tuned string. A distant frame drum far back in the mix, unhurried and irregular, never a groove and never a march. Air and wind under everything, wide reverb as though recorded across a valley. Patient and unresolved - foreboding and melancholy, the long quiet before anything is wrong. The scripts are forbidden a jump scare and so is this music: no stingers, no impacts, no risers, no builds, no sudden hits, nothing that implies a cut the video does not have. It sits under an unhurried read, so keep the 200 Hz to 4 kHz midrange clear and hold one steady low dynamic from start to finish. Fully instrumental. No vocals, no choir, no whispers, no chanting, no breath."
+# Left empty on purpose: the AI path bills per video, so enabling it is the
+# owner's decision rather than a default. Set to "sonilo" or "elevenlabs" to use
+# the prompt above; until then the mood folder supplies the track.
+provider = ""
+
+[images]
+# Pollinations exposes an OpenAI-compatible image endpoint and its Flux model
+# is free, which is what makes an illustrated pack viable at zero cost.
+base_url = "https://gen.pollinations.ai/v1"
+model = "flux"
+# One template across every video is what gives the channel a look of its own,
+# and it has to be nothing like the hauntings pack's inked pulp panel. A carved,
+# printed look reads as something handed down rather than published, and keeps
+# the weight in the landscape instead of in a face.
+prompt_template = "aged woodcut engraving of {term}, hand-carved print, fine parallel hatching and cross-hatching, muted earth palette of bark brown, moss green and bone, pale blue moonlight, hand-pressed ink on rough rag paper, visible grain and plate edge, wide landscape composition, figures small and distant, no text, no lettering"
+
+[platform]
+hashtags = ["#folkhorror", "#folklore", "#cryptid", "#locallegend", "#oldways"]
+
+[monetization]
+primary = "affiliate"
+notes = "Ad rates here are entertainment-tier, so the return comes from retention, volume and reshares rather than from CPM, helped by a shelf that is less crowded than generic hauntings, and from folklore books, audio and merchandise alongside it."
+affiliate_categories = ["books and audiobooks", "streaming referrals", "merchandise"]

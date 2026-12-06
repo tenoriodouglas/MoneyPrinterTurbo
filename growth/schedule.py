@@ -1,0 +1,421 @@
+"""Decide when the next unattended batch runs, and which pack it uses.
+
+Everything else in this package waits to be asked. This is the part that is
+not asked: it holds a cadence, a rotation and enough persisted state that a
+restart neither fires a batch twice nor loses the day's slot.
+
+Why a module and not a cron line. The repo already ships a systemd/cron timer
+(deploy/install-timer.sh) and it renders perfectly well — into a folder on the
+server. Nobody watches a folder on a server. The whole point of the unattended
+mode is that the video arrives on a phone, and the only process holding a
+Telegram client, a delete-after-send decision and a one-at-a-time render queue
+is the bot. So the cadence lives in the bot, and this is the part of it that
+can be reasoned about and tested without a network.
+
+THE CADENCE, and why this number.
+
+Two renders a day, twelve hours apart, rotating across four horror packs: two
+narrated in Portuguese and two in English. That gives each of the two
+language channels one video per day, and gives each individual pack a fresh
+subject every second day.
+
+Seven posts per week per channel is a deliberate choice, not a guess:
+
+- Buffer's analysis of 11.4M TikTok posts puts the largest views-per-post
+  gain in the 6-10 posts-per-week band (about +29%), above the 2-5 band
+  (about +17%). Seven sits inside the better band without touching the
+  burst-then-dormant pattern every source warns about.
+- Guidance for Shorts clusters at 3-5 per week. One per day per channel is
+  above that and still nowhere near the volume that reads as automated
+  flooding on a young faceless channel.
+- A render takes roughly twenty minutes and saturates most of two cores
+  (docs/HOSPEDAGEM.md). Two a day is about forty-five minutes of real work,
+  which a free-tier box absorbs overnight without ever competing with
+  anything the owner is doing.
+- Subject exhaustion is the quiet failure mode. Each pack is asked for a new
+  subject every 48 hours and plan.py refuses the last 60, so the model has
+  room before it starts circling.
+
+MIN_INTERVAL_HOURS is the floor, and it is a measured one: two renders closer
+together than four hours start queuing behind each other, and the chat ends up
+reporting a batch that has not begun.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from loguru import logger
+
+STORAGE_DIR = Path(__file__).resolve().parent.parent / "storage" / "growth"
+STATE_PATH = STORAGE_DIR / "schedule.json"
+
+# Twelve hours apart, so the two slots land in different halves of the day and
+# a machine that was off for one of them still makes the other.
+DEFAULT_INTERVAL_HOURS = 12.0
+# Below four hours renders overlap; above a week the channel reads as dormant.
+MIN_INTERVAL_HOURS = 4.0
+MAX_INTERVAL_HOURS = 168.0
+
+# The ORDER carries as much weight as the contents, and it is the one thing
+# here that is easy to get wrong: language must alternate on consecutive slots,
+# not on consecutive pairs. Grouping the two Portuguese packs together would
+# post twice to one channel on Monday and nothing to it on Tuesday, which is
+# the burst-then-dormant pattern the cadence exists to avoid. Alternating
+# gives each channel exactly one video per day and each pack a fresh subject
+# every second day.
+HORROR_ROTATION: tuple[str, ...] = (
+    "ghost-stories-pt",
+    "ghost-stories",
+    "folk-horror-pt",
+    "folk-horror",
+)
+
+# One video per slot. A batch of three would post three videos to one channel
+# in one day and nothing the next, which is the pattern to avoid.
+VIDEOS_PER_SLOT = 1
+
+# Consecutive failed batches before the schedule pauses itself. A render costs
+# twenty minutes; a wrong key costs twenty minutes twice a day, forever, and
+# the only person who would notice is the one the schedule exists to spare.
+AUTO_PAUSE_FAILURES = 3
+
+# A missed slot is made up once, never queued. A machine that was off for
+# three days owes one video, not six: the backlog would post six times in two
+# hours, which is the only way this feature could actively hurt a channel.
+MAX_CATCH_UP_SLOTS = 1
+
+
+@dataclass(frozen=True)
+class Slot:
+    """One scheduled batch, already claimed."""
+
+    niche_id: str
+    position: int
+    count: int = VIDEOS_PER_SLOT
+
+
+class Schedule:
+    """The cadence, its rotation, and the state that survives a restart.
+
+    Thread-safe: the scheduler thread claims slots while the poll loop reads
+    and edits settings from chat commands.
+    """
+
+    def __init__(
+        self,
+        *,
+        rotation: Sequence[str] = HORROR_ROTATION,
+        state_path: Path = STATE_PATH,
+        now: Callable[[], float] = time.time,
+        available: Callable[[], set[str]] | None = None,
+        default_chat_id: int = 0,
+    ):
+        self._rotation = tuple(rotation) or HORROR_ROTATION
+        self._path = Path(state_path)
+        self._now = now
+        # Injected so the rotation can be tested without niche files, and so a
+        # pack that is not on this server is skipped rather than failing a slot.
+        self._available = available or _installed_packs
+        self._lock = threading.RLock()
+        self._state = self._load(default_chat_id)
+
+    # -- persistence -------------------------------------------------------
+
+    def _defaults(self, chat_id: int) -> dict[str, Any]:
+        # Enabled by default: the feature is "videos arrive without being
+        # asked for", and a default of off would mean they do not.
+        return {
+            "enabled": True,
+            "interval_hours": DEFAULT_INTERVAL_HOURS,
+            "position": 0,
+            "last_run": 0.0,
+            "last_niche": "",
+            "chat_id": int(chat_id),
+            "failures": 0,
+            "paused_reason": "",
+        }
+
+    def _load(self, default_chat_id: int) -> dict[str, Any]:
+        state = self._defaults(default_chat_id)
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return state
+        except (OSError, json.JSONDecodeError) as exc:
+            # A truncated state file must not stop the bot starting. Losing the
+            # position costs one repeated pack; refusing to start costs every
+            # video until someone notices.
+            logger.warning(f"ignoring unreadable schedule state {self._path}: {exc}")
+            return state
+        if not isinstance(raw, dict):
+            logger.warning(f"ignoring schedule state {self._path}: not an object")
+            return state
+        for key, fallback in state.items():
+            value = raw.get(key, fallback)
+            try:
+                state[key] = type(fallback)(value)
+            except (TypeError, ValueError):
+                state[key] = fallback
+        # A stored chat id wins, but a state file written before anyone had
+        # messaged the bot carries a zero, and then nothing could be delivered.
+        if not state["chat_id"]:
+            state["chat_id"] = int(default_chat_id)
+        state["interval_hours"] = _clamp_interval(state["interval_hours"])
+        return state
+
+    def _save(self) -> None:
+        """Write the state, atomically. Never raises: a disk that cannot hold
+        the position must cost the rotation, not the renders."""
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self._path.with_suffix(".json.tmp")
+            temp.write_text(
+                json.dumps(self._state, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            os.replace(temp, self._path)
+        except OSError as exc:
+            logger.warning(f"could not save schedule state: {exc}")
+
+    # -- settings ----------------------------------------------------------
+
+    @property
+    def enabled(self) -> bool:
+        with self._lock:
+            return bool(self._state["enabled"])
+
+    @property
+    def interval_hours(self) -> float:
+        with self._lock:
+            return float(self._state["interval_hours"])
+
+    @property
+    def chat_id(self) -> int:
+        with self._lock:
+            return int(self._state["chat_id"])
+
+    @property
+    def paused_reason(self) -> str:
+        with self._lock:
+            return str(self._state["paused_reason"])
+
+    def adopt_chat(self, chat_id: int) -> None:
+        """Remember where to deliver, the first time anyone talks to the bot.
+
+        Without this the schedule has nowhere to send an unattended batch on a
+        server where the owner's id was never written into config.toml.
+        """
+        if not chat_id:
+            return
+        with self._lock:
+            if int(self._state["chat_id"]) == int(chat_id):
+                return
+            self._state["chat_id"] = int(chat_id)
+            self._save()
+
+    def enable(self, chat_id: int = 0, interval_hours: float | None = None) -> None:
+        with self._lock:
+            self._state["enabled"] = True
+            # Enabling by hand is also the answer to an auto-pause, so it
+            # clears the failure counter: otherwise one more failure would
+            # pause it again immediately.
+            self._state["failures"] = 0
+            self._state["paused_reason"] = ""
+            if chat_id:
+                self._state["chat_id"] = int(chat_id)
+            if interval_hours is not None:
+                self._state["interval_hours"] = _clamp_interval(interval_hours)
+            # Count the interval from now, so turning it on does not fire a
+            # batch in the same second as the command.
+            self._state["last_run"] = self._now()
+            self._save()
+
+    def disable(self, reason: str = "") -> None:
+        with self._lock:
+            self._state["enabled"] = False
+            self._state["paused_reason"] = reason
+            self._save()
+
+    def set_interval(self, hours: float) -> float:
+        """Change the cadence. Returns the value actually stored, which may be
+        clamped: the caller tells the chat what it got, not what it asked for."""
+        with self._lock:
+            self._state["interval_hours"] = _clamp_interval(hours)
+            self._save()
+            return float(self._state["interval_hours"])
+
+    # -- the cadence -------------------------------------------------------
+
+    def _packs(self) -> list[str]:
+        """The rotation, less any pack this server does not have.
+
+        A pack can be missing on a machine that has not pulled yet. Skipping it
+        keeps the cadence; failing the slot would stop the channel.
+        """
+        try:
+            installed = self._available()
+        except Exception as exc:  # a broken niche dir must not stop the cadence
+            logger.warning(f"could not list installed packs: {exc}")
+            return list(self._rotation)
+        packs = [pack for pack in self._rotation if pack in installed]
+        return packs or list(self._rotation)
+
+    def seconds_until_next(self) -> float:
+        """Seconds until the next slot, negative when one is overdue."""
+        with self._lock:
+            interval = float(self._state["interval_hours"]) * 3600
+            last = float(self._state["last_run"])
+        # A state file with no run yet is due at once: the first video should
+        # not wait half a day after the bot is first started.
+        if last <= 0:
+            return 0.0
+        return last + interval - self._now()
+
+    def next_niche(self) -> str:
+        with self._lock:
+            position = int(self._state["position"])
+        packs = self._packs()
+        return packs[position % len(packs)]
+
+    def claim(self) -> Slot | None:
+        """Take the current slot if one is due, or return None.
+
+        Claiming advances the rotation and resets the clock in the same locked
+        step, so two ticks cannot start the same slot twice, and a render that
+        fails does not pin the rotation to the pack that failed.
+        """
+        packs = self._packs()
+        with self._lock:
+            if not self._state["enabled"]:
+                return None
+            interval = float(self._state["interval_hours"]) * 3600
+            last = float(self._state["last_run"])
+            moment = self._now()
+            if last > 0 and moment < last + interval:
+                return None
+            position = int(self._state["position"]) % len(packs)
+            slot = Slot(niche_id=packs[position], position=position)
+            # Anchored to now, not to the missed slot: see MAX_CATCH_UP_SLOTS.
+            # Counting from the missed time would fire the whole backlog of a
+            # three-day outage in the span of one afternoon.
+            self._state["last_run"] = moment
+            self._state["last_niche"] = slot.niche_id
+            self._state["position"] = (position + 1) % len(packs)
+            self._save()
+            return slot
+
+    def record(self, succeeded: int) -> str:
+        """Note how a scheduled batch ended. Returns a chat line when the
+        schedule has just paused itself, and an empty string otherwise.
+
+        Nobody is watching an unattended render, so a configuration that
+        cannot produce a video has to say so rather than burn two slots a day
+        in silence.
+        """
+        with self._lock:
+            if succeeded > 0:
+                self._state["failures"] = 0
+                self._save()
+                return ""
+            self._state["failures"] = int(self._state["failures"]) + 1
+            failures = int(self._state["failures"])
+            if failures < AUTO_PAUSE_FAILURES:
+                self._save()
+                return ""
+            self._state["enabled"] = False
+            self._state["paused_reason"] = f"{failures} lotes seguidos sem vídeo"
+            self._save()
+        return (
+            f"⏸ <b>Pausei a produção automática.</b>\n"
+            f"Foram {failures} lotes seguidos sem sair nenhum vídeo, e cada um "
+            f"gasta uns 20 min de máquina.\n\n"
+            f"🩺 Rode <code>/doctor</code> pra ver o que está faltando.\n"
+            f"▶️ Depois de arrumar, <code>/auto on</code> religa."
+        )
+
+    # -- chat-facing -------------------------------------------------------
+
+    def describe(self) -> str:
+        """The schedule as a line for the chat, in the operator's language."""
+        with self._lock:
+            enabled = bool(self._state["enabled"])
+            interval = float(self._state["interval_hours"])
+            reason = str(self._state["paused_reason"])
+            last = float(self._state["last_run"])
+            failures = int(self._state["failures"])
+        per_day = 24 / interval if interval else 0
+        if not enabled:
+            text = "⏸ <b>Produção automática: desligada</b>"
+            if reason:
+                # Escaped because disable() takes an arbitrary reason and this
+                # goes out with parse_mode="HTML": one bare "<" or "&" makes
+                # Telegram drop the whole message, so a reason like
+                # "falta a chave <OPENAI_API_KEY>" would silently replace the
+                # explanation with nothing at all.
+                text += f"\n⚠️ motivo: {html.escape(reason)}"
+            return text + "\n▶️ <code>/auto on</code> religa."
+
+        lines = [
+            "▶️ <b>Produção automática: ligada</b>",
+            f"🗓 1 vídeo a cada {_hours(interval)} "
+            f"(~{per_day:.0f} por dia, ~{per_day * 7:.0f} por semana)",
+            f"🎬 próximo pack: <code>{html.escape(self.next_niche())}</code>",
+        ]
+        remaining = self.seconds_until_next()
+        if remaining <= 0:
+            lines.append("⏱ próximo lote: agora")
+        else:
+            lines.append(f"⏱ próximo lote em {_hours(remaining / 3600)}")
+        if last <= 0:
+            lines.append("📭 nenhum lote automático ainda")
+        if failures:
+            lines.append(
+                f"⚠️ {failures} lote(s) sem vídeo seguidos; "
+                f"pauso sozinho em {AUTO_PAUSE_FAILURES}"
+            )
+        return "\n".join(lines)
+
+
+def _hours(hours: float) -> str:
+    """A duration a person reads without converting it."""
+    if hours < 1:
+        return f"{hours * 60:.0f} min"
+    if hours < 48:
+        whole = int(hours)
+        minutes = round((hours - whole) * 60)
+        if minutes >= 60:
+            whole, minutes = whole + 1, 0
+        return f"{whole}h{minutes:02d}" if minutes else f"{whole}h"
+    return f"{hours / 24:.0f} dias"
+
+
+def _clamp_interval(hours: Any) -> float:
+    """Keep the cadence inside the band the renders and the platforms allow."""
+    try:
+        value = float(hours)
+    except (TypeError, ValueError):
+        return DEFAULT_INTERVAL_HOURS
+    if value != value or value in (float("inf"), float("-inf")):
+        return DEFAULT_INTERVAL_HOURS
+    return min(max(value, MIN_INTERVAL_HOURS), MAX_INTERVAL_HOURS)
+
+
+def _installed_packs() -> set[str]:
+    """Pack ids present on this machine, by filename.
+
+    Filenames rather than a full parse: this runs on every claim, and a pack
+    whose TOML is broken will fail loudly at plan time with a real message
+    instead of being silently dropped from the rotation.
+    """
+    niches = Path(__file__).resolve().parent.parent / "niches"
+    try:
+        return {path.stem for path in niches.glob("*.toml")}
+    except OSError:
+        return set()

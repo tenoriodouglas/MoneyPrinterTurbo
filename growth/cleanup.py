@@ -27,7 +27,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISREG
 from typing import Any
 
 from loguru import logger
@@ -61,21 +61,39 @@ _TASK_ID_PATTERN = re.compile(
 
 
 def _tree_bytes(path: Path) -> int:
-    """Apparent bytes held by a file or a directory tree, as `du -sb` counts them.
+    """Bytes that removing this file or tree would actually release.
 
-    Content only: directory inodes hold none and `du -sb` does not count them
-    either. Symlinks count as the link itself and are never followed, so a link
-    into /etc never inflates the figure (nor, below, gets followed when
-    deleting). A missing path holds nothing.
+    Content only: a directory inode costs a block, but counting those would
+    make the figure drift with the number of scene folders rather than with
+    the video, so only file content is reported. A missing path holds nothing.
+
+    Two things make a plain sum of file sizes a lie, and the owner is told this
+    number in MB:
+
+    * A hard link. Removing one link to an inode frees nothing while another
+      link keeps the content alive, so an inode is counted once, and only when
+      every link it has was found inside the tree being removed.
+    * Symlinks, which count as the link itself and are never followed, so a
+      link into /etc never inflates the figure (nor, below, gets followed when
+      deleting).
+
+    Reflinks are the one case left wrong, and deliberately so: a copy sharing
+    extents on btrfs or XFS reports its full size and a link count of one, and
+    stat offers no way to ask whose extents they are. On such a filesystem
+    this is an upper bound, which is why nothing here promises more than that.
     """
     try:
         info = path.lstat()
     except OSError:
         return 0
-    if path.is_symlink() or not path.is_dir():
+    if path.is_symlink():
         return info.st_size
+    if not path.is_dir():
+        # Another link elsewhere means this delete releases nothing.
+        return 0 if info.st_nlink > 1 else info.st_size
 
-    total = 0
+    # (device, inode) -> size, links found in the tree, links on the filesystem.
+    found: dict[tuple[int, int], tuple[int, int, int]] = {}
     for parent, directories, files in os.walk(path, followlinks=False):
         # A symlink to a directory is listed among `directories`; counting it
         # here and never walking into it is what keeps the figure honest.
@@ -85,9 +103,15 @@ def _tree_bytes(path: Path) -> int:
             except OSError:
                 # Vanished mid-walk, or unreadable: it is not ours to count.
                 continue
-            if not S_ISDIR(info.st_mode):
-                total += info.st_size
-    return total
+            if S_ISDIR(info.st_mode):
+                continue
+            key = (info.st_dev, info.st_ino)
+            size, seen, links = found.get(key, (info.st_size, 0, info.st_nlink))
+            found[key] = (size, seen + 1, links)
+
+    return sum(
+        size for size, seen, links in found.values() if seen >= links
+    )
 
 
 def _resolve_removable(candidate: str | Path, what: str) -> Path | None:
@@ -173,7 +197,12 @@ def purge_task(task_id: str) -> int:
     and scene images. Returns 0 -- without raising -- when the id is refused or
     the directory is already gone.
     """
-    task_id = (task_id or "").strip()
+    # Not stripped. Trimming whitespace would turn a malformed id into a valid
+    # one -- "<uuid>\n" is what a row read a line at a time looks like -- and
+    # acting on a row that did not parse cleanly is not a thing to do right
+    # before an rmtree. The engine emits bare uuid4 strings; nothing it
+    # produces needs trimming.
+    task_id = task_id or ""
     if not _TASK_ID_PATTERN.fullmatch(task_id):
         # Covers an empty or missing id, "../..", and anything else that would
         # mean something other than a directory name under storage/tasks.
@@ -202,11 +231,35 @@ def purge_delivered(record: dict[str, Any]) -> int:
     freed = 0
     for entry in record.get("files") or []:
         delivered = _resolve_removable(entry, "delivered file")
-        if delivered is not None:
-            freed += _remove(delivered)
+        if delivered is None:
+            continue
+        # A ledger row is data, and `files` is supposed to name the collected
+        # videos. A row naming a directory would hand _remove a whole tree to
+        # rmtree, inside a root where that call is allowed -- so containment
+        # would not catch it. Checked here rather than in _resolve_removable
+        # because purge_task resolves a directory on purpose.
+        if not _is_regular_file(delivered):
+            continue
+        freed += _remove(delivered)
 
     freed += purge_task(str(record.get("task_id") or ""))
     return freed
+
+
+def _is_regular_file(path: Path) -> bool:
+    """True for a plain file, False for anything else that still exists.
+
+    A path that is already gone passes: the row has nothing left to remove and
+    saying so keeps a second purge of the same row a no-op rather than a
+    warning.
+    """
+    try:
+        return S_ISREG(path.lstat().st_mode)
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        logger.warning(f"cleanup refused an unreadable delivered file {path}: {exc}")
+        return False
 
 
 def disk_report() -> dict[str, int]:

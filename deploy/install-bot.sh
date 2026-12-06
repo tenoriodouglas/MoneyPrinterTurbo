@@ -59,6 +59,12 @@ $SUDO tee "/etc/systemd/system/$UNIT.service" >/dev/null <<UNITEOF
 Description=Growth Telegram bot
 After=network-online.target
 Wants=network-online.target
+# Restart=always stops meaning anything the moment systemd's start-rate limit
+# trips: the unit then stays dead until somebody logs in and clears it. A boot
+# where the network needed two minutes is exactly that case, and it is the
+# failure this service exists to prevent, so the limit is off and RestartSec
+# below is what keeps the retry loop slow.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -68,9 +74,16 @@ ExecStart=$VENV_PY -m growth bot
 # Telegram drops long polls and networks come and go; always come back.
 Restart=always
 RestartSec=10
-# A render started from chat runs in this process, so stay out of the way of
-# anything interactive on the same box.
+# A render runs inside this process for twenty minutes on most of two cores,
+# so stay out of the way of anything interactive on the same box.
 Nice=10
+IOSchedulingClass=idle
+# The journal is the only place the bot's output goes, and the schedule now
+# renders unattended, so a buffered line is a diagnostic that arrives after
+# the operator has given up looking for it.
+Environment=PYTHONUNBUFFERED=1
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

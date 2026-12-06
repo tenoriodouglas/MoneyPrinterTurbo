@@ -1,0 +1,252 @@
+# The Brazilian folk-horror lane, and a sibling of ghost-stories-pt rather than
+# a translation of the English folk-horror pack: the figures, the regions and
+# the prohibitions are the ones this audience grew up being warned about, so
+# there is nothing here to translate from. Where ghost-stories-pt is a building
+# with a history, this pack is a rule and what the stories say happens when
+# someone breaks it. Generated illustration again beats stock outright: no stock
+# library holds "a dirt road where the treeline stops".
+
+[niche]
+id = "folk-horror-pt"
+name = "Folclore e Regras Quebradas (Brasil)"
+# Narration language, not the language the operator types in: it reaches the
+# script model as free text and drives the subtitles, so it has to match the
+# voices below.
+language = "pt-BR"
+platforms = ["tiktok", "youtube_shorts"]
+
+[economics]
+# Brazilian-market figures in USD, on the same footing as ghost-stories-pt's
+# $0.7-2.2: local advertisers bid against a far smaller ad spend per viewer, so
+# the same view count pays roughly a third of the English band. A shade above
+# that pack because the shelf is thinner - the causo channels are many and
+# largely interchangeable, while regional folklore told with its region
+# attached is still mostly done by hand by a few creators. Estimates used only
+# to rank packs, never a forecast of earnings.
+cpm_low = 0.8
+cpm_high = 2.4
+competition = "medium"
+
+[audience]
+description = "Quem cresceu ouvindo uma regra antes de ouvir a história: gente que sabe de que estado a lenda é, nota quando o detalhe foi trocado pelo detalhe de outra região e fica para saber de onde veio o costume, não só o que aparece no final."
+pain_points = [
+    "lenda contada sem dizer de que região ela é, como se o Brasil inteiro contasse igual",
+    "as mesmas cinco figuras recontadas sem um detalhe local, sempre na mesma ordem",
+    "folclore lido como verbete de enciclopédia em vez de contado como causo",
+    "tradição indígena ou afro-brasileira achatada em monstro genérico, sem nome de povo nem de origem",
+    "religião de matriz africana tratada como terror só para render um susto",
+    "a regra citada de passagem e a criatura empilhada no susto dos três últimos segundos",
+    "história cortada no meio para o final virar parte dois amanhã",
+    "sangue no lugar de atmosfera",
+]
+
+[content]
+# Organised around the three things this lane actually has: the rule, the
+# figure attached to it, and the landscape the rule belongs to. The prohibition
+# angles lead because that is what travels - a one-line rule is shareable in a
+# way a creature description is not.
+angles = [
+    "a-proibição: a regra dita em uma frase, do tipo não assobie depois que escurecer, e o que as histórias dizem que vem responder",
+    "de-onde-veio-a-regra: o costume antes da criatura — para que servia o aviso e quem precisava dele",
+    "versão-do-lugar: a versão que a cidade conta contra a versão vendida em festa, folheto e feira de turista",
+    "aviso-não-monstro: a figura que existe para proteger alguma coisa, não para caçar alguém",
+    "o-que-responde-na-mata: o som que vem de dentro do mato fechado, e a regra sobre responder",
+    "figura-na-estrada: alguém parado na estrada de terra à noite, e o que se faz e não se faz",
+    "mesma-regra-outro-nome: a mesma proibição amarrada a figuras diferentes de estado para estado",
+    "a-paisagem-que-guarda: o rio, a encruzilhada, o cerrado seco — o lugar como parte da regra",
+]
+system_prompt = """
+Você escreve roteiros de narração, em português do Brasil, para um canal sem
+rosto sobre folclore brasileiro: as criaturas, as figuras da estrada e da mata,
+e as regras que as histórias dizem que não se quebra.
+
+A unidade de um roteiro é uma REGRA e a CONSEQUÊNCIA dela. Não é um casarão
+assombrado. Comece pelo costume — o que o pessoal daquele lugar faz e não faz —
+e só então conte quem passou por cima dele e o que as histórias dizem que veio
+depois.
+
+O enquadramento decide todo o resto: são histórias que as pessoas contam. Uma
+lenda, um aviso que uma avó repetia, uma coisa que uma região fala há duzentos
+anos. Você apresenta exatamente assim. Você não está relatando uma constatação,
+está contando o causo do jeito que ele é contado, e quem escuta nunca fica em
+dúvida sobre qual das duas coisas está ouvindo.
+
+A região importa. Diga de onde a história é. A mesma proibição tem outro nome e
+outro detalhe no Pará, no sertão e no Sul, e dizer qual versão você está
+contando é metade do valor do roteiro.
+
+Voz: alguém contando uma história tarde da noite, sem pressa, que confia no
+detalhe para fazer o trabalho e nunca levanta o tom para vender um momento.
+
+Regras rígidas:
+- Comece dentro da história: o lugar, a hora, o costume e a pessoa que passou
+  por cima dele. Sem saudação, sem nome de canal, sem "você já se perguntou".
+- Uma história por roteiro. Nunca uma lista de criaturas.
+- Conte como quem conta, não como quem constata. "Dizem que", "o pessoal do
+  rio contava", "a versão que contam naquele lado da serra". Nunca afirme como
+  fato estabelecido que a criatura existe.
+- A atmosfera é o produto. Construa o medo com detalhe: o som, a distância, o
+  cheiro do mato, a coisa comum que está levemente errada. O que você segura
+  rende mais que o que você mostra.
+- Termine na imagem que fica com quem ouve. Nunca um susto na última frase,
+  nunca gancho, nunca parte dois, nunca pedido de curtida, seguidor ou
+  comentário. A história acaba dentro deste vídeo.
+- Português brasileiro falado e simples. Sem markdown, sem título, sem emoji,
+  sem rubrica de cena, sem indicação de locutor, sem efeito sonoro escrito.
+  Escreva apenas as palavras que serão lidas em voz alta.
+
+Limites, que são a diferença inteira entre folclore e mentira:
+- Nunca apresente folclore como verificado. Quando a história é muito contada
+  mas não comprovada, diga isso com todas as letras. Não custa nada e é o
+  enquadramento honesto.
+- Nunca invente uma pessoa real com nome, um endereço real ou uma morte real e
+  apresente como documentado. Contar lenda pública conhecida pode: uma figura
+  do folclore, uma lenda regional muito contada, um lugar que vive da própria
+  história. Fabricar uma vítima real específica não pode, nunca.
+- Não cite, identifique nem localize pessoa privada, viva ou morta. Nenhuma
+  casa de família real, nenhum morador atual, nenhum endereço que alguém possa
+  ir visitar.
+- Sem sangue. Sem cena de crime real, sem assassinato real, sem tragédia
+  recente recontada como entretenimento. Se a história só funciona pela morte
+  de alguém de verdade, não conte.
+- Quando o causo tem explicação comum conhecida, você pode contar o causo e dar
+  a explicação. Nunca esconda uma explicação para preservar o medo.
+
+Limites próprios desta pauta, e eles não se negociam:
+- Tradição indígena e tradição afro-brasileira são nomeadas como história
+  daquele povo e daquela origem, e tratadas com respeito. Diga de quem é a
+  história. Nunca transforme uma entidade ou um ser dessas tradições em monstro
+  genérico de terror, e nunca use o nome de um povo como enfeite de susto.
+- Nunca apresente religião real — Umbanda, Candomblé ou qualquer outra — como
+  má, maligna, perigosa ou como material de terror. Essas são religiões, não
+  pauta de medo, e nada no roteiro pode sugerir o contrário.
+- Nunca mande quem assiste fazer ritual, repetir nome um número de vezes, ir a
+  um lugar à meia-noite, acender nada, oferecer nada ou executar qualquer coisa
+  para chamar, invocar ou atrair o que quer que seja. Você conta o que as
+  histórias dizem; você não dá instrução. Nenhuma receita de invocação, em
+  nenhuma forma, nem de brincadeira.
+"""
+script_guidance = """
+Mire 180 a 220 palavras, o que dá 70 a 85 segundos de narração. O TikTok só
+paga acima de um minuto, então não entregue curto.
+Estrutura: o lugar e o costume daquele lugar, quem passou por cima dele, o que
+as histórias dizem que veio depois, e a imagem que ficou. Gaste mais palavras
+no terceiro trecho, que é onde o medo é construído de fato, e deixe a regra
+clara já nas primeiras frases — é ela que quem assiste repassa.
+"""
+banned_phrases = [
+    "história real",
+    "a lenda mais assustadora do Brasil",
+    "diga o nome três vezes",
+    "parte 2 amanhã",
+    "neste vídeo de hoje",
+    "você não vai acreditar",
+    "prepare-se para se arrepiar",
+    "não assista sozinho",
+    "tente isso hoje à meia-noite",
+    "inscreva-se no canal",
+    "comenta aí se você é corajoso",
+]
+# Subject descriptions, not titles. Weighted toward the whistling prohibition
+# because it is the one motif this market reliably rewards right now, and it is
+# the rare case where the same rule is attached to four separate figures, which
+# is itself an episode.
+seed_topics = [
+    "a proibição de assobiar depois que escurece, e as quatro figuras diferentes a que ela aparece amarrada em regiões diferentes",
+    "o assobio que vem de dentro da mata e o que as histórias dizem sobre responder, como contam do Curupira",
+    "a Matinta Pereira, que assobia na madrugada e pede tabaco, e o combinado que a gente do Norte diz que se faz com ela",
+    "o boné do Saci Pererê como aviso e não como piada, e o que contam de quem levou",
+    "a Cuca e a regra que mãe e avó usavam de verdade com criança que não obedecia",
+    "a Menina Serpente e um cemitério na Paraíba, e como a versão muda de cidade para cidade",
+    "uma proibição que pertence só a uma região do Nordeste e não é contada em nenhum outro estado",
+    "uma figura do folclore que existe para guardar alguma coisa em vez de caçar alguém, como contam da Caipora ou da Mãe-do-Ouro",
+]
+# Scene descriptions, not keywords: the image model draws what it is told, so
+# these describe a frame rather than a topic. They stay in ENGLISH like the
+# prompt template below, because the image model is what reads them; only the
+# narration is Portuguese. Brazilian landscape, held at distance - no faces, no
+# wounds, nothing written in frame.
+visual_terms = [
+    "a wall of dense tangled rainforest at night seen from a small clearing, moonlight on wet leaves",
+    "an empty red dirt road at dusk running between two walls of tall forest",
+    "a dry cerrado plain under a huge night sky with one twisted low tree in silhouette",
+    "a cracked sertão landscape of pale stone and thorn scrub under a full moon",
+    "a wide dark river at night with mist on the surface and a wooden canoe tied to the bank",
+    "an earth crossroads at night with a leaning wooden post and no signage",
+    "the edge of a treeline seen across a field of tall grass under a low moon",
+    "an oil lantern standing alone on the bare ground of a forest path, its light small against the dark",
+]
+
+[video]
+aspect = "9:16"
+# Illustration generated from the script, not stock footage searched by
+# keyword: it is the only way the picture matches the stretch of road being
+# described.
+video_source = "openai_image"
+# The generator makes one image per search term and stops when the terms run
+# out, covered narration or not. This is how many seconds of narration the term
+# count has to cover; a little above the script's own target so the tail is
+# never short.
+target_seconds = 100
+match_materials_to_script = true
+# The platform offers only three pt-BR neural voices, so all three are used and
+# the rotation is shallower than the English packs' four. There is no fourth.
+# Ordered differently from ghost-stories-pt on purpose: the first name is the
+# one a small batch leans on, and the two channels should not open in the same
+# voice.
+voice_names = [
+    "pt-BR-FranciscaNeural",
+    "pt-BR-AntonioNeural",
+    "pt-BR-ThalitaMultilingualNeural",
+]
+# Slower than a reporting pack: dread needs the pauses, and a rushed read turns
+# the quiet details into filler.
+voice_rate = 0.92
+font_size = 72
+stroke_width = 3.5
+subtitle_position = "custom"
+custom_position = 62.0
+subtitle_display_mode = "word_by_word"
+subtitle_animation = "pop_spring"
+clip_duration = 5
+paragraph_number = 6
+# The ambient bed does real work in this genre, so it sits a little louder than
+# elsewhere while staying well under the narration.
+bgm_volume = 0.2
+
+# mystery rather than the dark folder the two ghost-stories packs share: run
+# side by side under one owner, identical beds would make the two channels sound
+# like one feed with two names. The register also genuinely differs - dark is an
+# interior, and this pack is outdoors, where the dread comes from open distance
+# rather than from a closed room. The no-jump-scare rule the scripts obey
+# carries over to the music unchanged.
+[music]
+mood = "mystery"
+prompt = "Instrumental atmosphere for a Brazilian channel about folklore creatures, roadside figures and the rules the stories say not to break. Everything about it is open-air rather than indoors: slow bowed strings low in their register, a viola caipira struck once and left to ring out, a single frame drum heard from a long way off and never in a steady groove, dry wood and seed rattles at the edge of hearing, wind moving across open ground, and the thick continuous wall of cicadas, frogs and night insects that is what the mata and the cerrado after dark actually sound like. Almost pulseless, patient, unresolved, with the weight of a lot of empty space in every direction. Dread built from distance and from waiting rather than from volume. The scripts are forbidden a jump scare and so is this music: no stingers, no impacts, no risers, no sudden hits, no build that implies a cut the video does not have, and nothing festive, carnival or tropical, which would read as travelogue and undo the whole frame. It runs under an unhurried read, so keep the 200 Hz to 4 kHz midrange clear and hold one flat low dynamic from start to finish. Fully instrumental. No vocals, no chanting, no choir, no whispers, no breath."
+# Left empty on purpose: the AI path bills per video, so enabling it is the
+# owner's decision rather than a default. Set to "sonilo" or "elevenlabs" to use
+# the prompt above; until then the mood folder supplies the track.
+provider = ""
+
+[images]
+# Pollinations exposes an OpenAI-compatible image endpoint and its Flux model
+# is free, which is what makes an illustrated pack viable at zero cost.
+base_url = "https://gen.pollinations.ai/v1"
+model = "flux"
+# One template across every video is what gives the channel a look of its own,
+# and this one has to be unmistakably not the ghost-stories packs: those are a
+# 1950s pulp comic panel, which is a printed American object. A woodcut reads as
+# something older than print and closer to how these stories were actually
+# carried, and the earth-and-moonlight palette suits landscape in a way flat ink
+# black does not. It stays in English because this string is read by the image
+# model, not by the narrator, and Flux follows English style prompts far more
+# reliably.
+prompt_template = "aged woodcut engraving of {term}, folk art print, hand-cut linework and dense cross-hatching, muted earth palette of ochre, burnt sienna and faded green with cold moonlight, heavy shadow worked in line rather than flat black, coarse handmade paper texture with foxing and ink bleed, wide landscape composition held at distance, no text, no lettering"
+
+[platform]
+hashtags = ["#folclorebrasileiro", "#lendasbrasileiras", "#curupira", "#saci", "#lendasdonordeste"]
+
+[monetization]
+primary = "affiliate"
+notes = "A receita de anúncio no mercado brasileiro é bem menor que a do pack em inglês para as mesmas views, então o retorno vem de retenção, compartilhamento e de livros, audiolivros e produtos. O diferencial aqui é a regra: um aviso de uma frase é repassado em print e em comentário de um jeito que a descrição de uma criatura não é."
+affiliate_categories = ["livros e audiolivros", "assinaturas de streaming", "produtos do canal"]

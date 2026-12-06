@@ -34,6 +34,7 @@ from growth.plan import PlanError, create_plan, scene_count
 from growth.produce import REPO_ROOT, ProduceError, produce
 from growth.progress import ProgressTracker
 from growth.review import FAIL, review_all
+from growth.schedule import MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS, Schedule
 
 API_ROOT = "https://api.telegram.org"
 # Bots may upload at most 50 MB. A 90-second vertical video lands near 24 MB,
@@ -59,6 +60,10 @@ HEARTBEAT_TICK = 15
 SCENES_PER_REPORT = 5
 # The checks call three providers; a slow one must not hang the thread.
 DOCTOR_TIMEOUT = 120
+# How often the scheduler looks at the clock. A slot is hours wide, so a minute
+# of slack is invisible in the cadence, and a thread that wakes once a minute
+# costs nothing on a box whose real work is a twenty-minute render.
+SCHEDULER_TICK = 60
 
 # Config key, in the [app] table of config.toml, that keeps delivered videos on
 # the server instead of deleting them:
@@ -169,6 +174,10 @@ class RenderJob:
     chat_id: int
     # Free subject for this batch, empty when the pack decides the subject.
     theme: str = ""
+    # Nobody asked for this one: it came from the cadence. The outcome has to
+    # go back to the schedule, which is the only thing that can notice a
+    # configuration producing nothing twice a day.
+    scheduled: bool = False
     tracker: ProgressTracker = field(default_factory=ProgressTracker)
     started_at: float = field(default_factory=time.monotonic)
     # When the chat last heard anything, so the heartbeat stays quiet while
@@ -274,8 +283,22 @@ class TelegramClient:
                 timeout=UPLOAD_TIMEOUT,
             )
         body = response.json()
+        # Same reason as _call: a proxy or captive portal can answer with valid
+        # JSON that is not an object, and .get() on that raises AttributeError
+        # past every handler that is waiting for a BotError.
+        if not isinstance(body, dict):
+            raise BotError(
+                f"sendVideo: the api returned {type(body).__name__}, not an object"
+            )
         if not body.get("ok"):
             raise BotError(f"sendVideo: {body.get('description', 'unknown error')}")
+        # An ok flag with no message behind it is not a delivery. This return
+        # value is the sole authority for deleting the only copy of the video
+        # off the server, so it asks for the message Telegram says it created
+        # rather than taking the flag's word for it.
+        result = body.get("result")
+        if not isinstance(result, dict) or not result.get("message_id"):
+            raise BotError("sendVideo: the api answered ok but created no message")
         return True
 
 
@@ -287,14 +310,24 @@ class GrowthBot:
         client: TelegramClient,
         allowed_users: set[int],
         runner: Callable[..., dict[str, Any]] | None = None,
+        schedule: Schedule | None = None,
     ):
         self.client = client
         self.allowed_users = allowed_users
         # Injected so the render can be exercised without spending twenty
         # minutes and an api quota.
         self._runner = runner or self._render
+        # Optional, and None in every test that only drives commands: a bot
+        # without one simply never starts a batch nobody asked for.
+        self.schedule = schedule
         self._job: RenderJob | None = None
         self._lock = threading.Lock()
+        # Handed out by start_scheduler so a caller — a test, a shutdown — can
+        # end that thread without waiting out a tick.
+        self._stop_scheduler = threading.Event()
+        # "Nowhere to deliver" stays true until somebody messages the bot, so
+        # it is worth one line in the journal rather than one every minute.
+        self._warned_without_chat = False
         # The key that stops the deleting is worth saying once, with the first
         # delete. Repeating it on every batch would train him to skip the line.
         self._explained_deletion = False
@@ -382,6 +415,10 @@ class GrowthBot:
                 job.report_pending = True
 
         done = threading.Event()
+        # Zero until a batch is proven to have produced something. Every path
+        # out of here that is not a finished report is a batch with no video in
+        # it, and the schedule has to be told that, not left to guess.
+        succeeded = 0
         try:
             # Started inside the guard: if the machine is out of threads, the
             # finally below still frees the queue. Leaving it outside would
@@ -392,7 +429,7 @@ class GrowthBot:
             result = self._runner(job.niche_id, job.count, on_line=watch)
             done.set()
             job.delivering = True
-            self._report(job, result)
+            succeeded = self._report(job, result)
         except (PlanError, ProduceError, NicheError) as exc:
             self._say(
                 job.chat_id,
@@ -408,8 +445,16 @@ class GrowthBot:
             done.set()
             with self._lock:
                 self._job = None
+            # In the finally, not on the happy path: a batch that crashed
+            # produced zero videos and has to count as a failure, or the
+            # auto-pause never fires on the one failure mode that matters —
+            # a broken key that burns two slots a day in silence.
+            self._record_scheduled(job, succeeded)
 
-    def _report(self, job: RenderJob, result: Any) -> None:
+    def _report(self, job: RenderJob, result: Any) -> int:
+        """Summarise the batch, deliver its files, and return how many came
+        out. The count goes back to the schedule, so it is the report's answer
+        rather than something the caller digs out of the result again."""
         if not isinstance(result, dict):
             raise BotError(f"the renderer returned {type(result).__name__}, not a result")
         succeeded = result.get("succeeded", 0)
@@ -447,6 +492,12 @@ class GrowthBot:
         # Last, after every upload and after the summary above: whatever goes
         # wrong in here, the chat has already been told the batch is done.
         self._purge_delivered(job.chat_id, delivered)
+        try:
+            return int(succeeded)
+        except (TypeError, ValueError):
+            # The engine always reports a number, but this value decides
+            # whether the schedule counts a failure; unreadable reads as none.
+            return 0
 
     def _missing_config(self, niche: Any) -> str:
         """Why this pack cannot render yet, or an empty string if it can.
@@ -529,14 +580,40 @@ class GrowthBot:
             )
             return False
 
-    def _deletion_enabled(self) -> bool:
-        """Whether a delivered video may be taken off the server.
+    def _deletion_setting(self) -> bool | None:
+        """The delete-after-send setting as the file has it, or None when the
+        file itself could not be read.
+
+        Those are two different answers and they cannot share one bool: "he
+        asked me to keep everything" and "I cannot tell what he asked" read
+        identically to a caller that only sees False, and /disk would then
+        report a config.toml line it never managed to read.
 
         Read from disk every time, not from the process's snapshot: app/config
         caches at import and this process runs for days, so a value changed on
         the server would otherwise never be seen without a restart.
         """
-        return _as_bool((load_app_config() or {}).get(DELETE_AFTER_SEND_KEY))
+        app_config = load_app_config()
+        if app_config is None:
+            return None
+        # An absent key is the documented default, and the default is on. Only
+        # an unreadable file is the unknown case.
+        return _as_bool(app_config.get(DELETE_AFTER_SEND_KEY))
+
+    def _deletion_enabled(self) -> bool:
+        """Whether a delivered video may be taken off the server."""
+        setting = self._deletion_setting()
+        if setting is None:
+            # Fail closed, and loudly. An unreadable config.toml is precisely
+            # the moment the bot cannot see the setting that says "keep them",
+            # and deleting then obeys a value nobody can read. Disk that fills
+            # up is an afternoon of cleanup; the only copy of a video is gone.
+            logger.warning(
+                f"keeping the delivered files: config.toml is unreadable, so "
+                f"{DELETE_AFTER_SEND_KEY} cannot be read"
+            )
+            return False
+        return setting
 
     def _purge_delivered(self, chat_id: int, records: list[dict[str, Any]]) -> None:
         """Remove what the chat already has, and say how much that freed.
@@ -555,31 +632,50 @@ class GrowthBot:
             return
 
         freed = 0
-        purged = 0
+        removed = 0
+        kept = 0
         for record in records:
             try:
-                freed += int(purge_delivered(record) or 0)
-                purged += 1
+                gained = int(purge_delivered(record) or 0)
             except Exception:  # one unreadable row must not strand the rest
                 logger.exception("could not purge a delivered record")
-        if not purged:
+                kept += 1
+                continue
+            # purge_delivered returns the bytes it freed, so zero means it
+            # found nothing to remove: a path outside the removable roots, or
+            # a file already gone. Counting the row anyway is how the chat
+            # ended up reporting "2 vídeo(s) … e liberei 0.0 MB".
+            if gained <= 0:
+                kept += 1
+                continue
+            freed += gained
+            removed += 1
+        if not removed:
             # Claiming a delete that did not happen is worse than saying
             # nothing: the disk keeps filling while the chat says it is not.
             self._say(
                 chat_id,
-                "⚠️ Entreguei tudo, mas não consegui apagar nada do servidor.\n"
+                f"⚠️ Entreguei tudo, mas não consegui apagar nada do servidor "
+                f"({kept} registro(s) sem nada pra apagar).\n"
                 "Veja o espaço com /disk.",
             )
             return
-        self._say(chat_id, self._freed_message(freed, purged))
+        self._say(chat_id, self._freed_message(freed, removed, kept))
 
-    def _freed_message(self, freed: int, count: int) -> str:
+    def _freed_message(self, freed: int, count: int, kept: int = 0) -> str:
         """Account for the delete. Silence here is indistinguishable from a
         bug the day he goes looking for a file and finds the folder empty."""
         text = (
             f"🧹 Apaguei do servidor {count} vídeo(s) já entregue(s) aqui "
             f"e liberei {_mb(freed)} MB."
         )
+        if kept:
+            # Said out loud, because the disk still holds these: a report that
+            # only counts the successes is the same lie in a smaller size.
+            text += (
+                f"\n📁 Outro(s) {kept} eu não consegui apagar — esse(s) "
+                "continuam ocupando espaço. Confere com /disk."
+            )
         if not self._explained_deletion:
             self._explained_deletion = True
             text += (
@@ -598,6 +694,134 @@ class GrowthBot:
             logger.warning(f"could not reply to {chat_id}: {exc}")
             return False
 
+    # -- the unattended cadence --------------------------------------------
+
+    def start_scheduler(self) -> threading.Event:
+        """Begin watching the clock for batches nobody asked for.
+
+        Returns the event that stops the thread. A bot built without a
+        schedule starts nothing and returns the same idle event, so callers
+        need no special case for it.
+        """
+        if self.schedule is None:
+            return self._stop_scheduler
+        threading.Thread(target=self._scheduler_loop, daemon=True).start()
+        return self._stop_scheduler
+
+    def _scheduler_loop(self) -> None:
+        """Tick until stopped. Daemon, so a Ctrl-C does not wait on it."""
+        while not self._stop_scheduler.wait(SCHEDULER_TICK):
+            try:
+                self._scheduler_tick()
+            except Exception:
+                # Nothing restarts this thread and nobody is watching it, so
+                # an escape here would end the whole feature in silence: the
+                # videos would simply stop arriving, with no message to say so.
+                logger.exception("the scheduler tick failed")
+
+    def _scheduler_tick(self) -> None:
+        """Start the slot that is due, if one is and nothing else is running."""
+        schedule = self.schedule
+        if schedule is None:
+            return
+
+        chat_id = schedule.chat_id
+        if not chat_id:
+            if not self._warned_without_chat:
+                self._warned_without_chat = True
+                logger.warning(
+                    "the schedule has nowhere to deliver: message the bot once "
+                    "and it will remember this chat"
+                )
+            return
+
+        unloadable = ""
+        job: RenderJob | None = None
+        with self._lock:
+            if self._job is not None:
+                # A manual batch is never interrupted, and the slot does not
+                # expire: claim() reads the clock, so a skipped tick costs at
+                # most a minute. Forcing it would put two renders on two cores
+                # and make both slower than either alone.
+                return
+            # Claimed inside the guard, because a claim that is then dropped
+            # loses the slot until the next one: the rotation has already moved
+            # on and the clock has already been reset.
+            slot = schedule.claim()
+            if slot is None:
+                return
+            try:
+                niche = load_niche(slot.niche_id)
+            except NicheError:
+                unloadable = slot.niche_id
+            else:
+                # Wired exactly as /run does it: plan decides how many scenes,
+                # so the chat's denominator is the number really drawn.
+                job = RenderJob(
+                    niche_id=niche.id,
+                    count=slot.count,
+                    chat_id=chat_id,
+                    tracker=ProgressTracker(scenes_total=scene_count(niche)),
+                    scheduled=True,
+                )
+                self._job = job
+
+        if unloadable:
+            # The slot is spent rather than retried: a pack that will not load
+            # would otherwise hold the rotation on itself at every tick.
+            logger.warning(f"scheduled slot skipped: {unloadable} will not load")
+            self._say(
+                chat_id,
+                f"🧩 Ia fazer um vídeo de <code>{html.escape(unloadable)}</code> "
+                "agora, mas não consegui ler esse pack — sigo pro próximo da "
+                "fila na próxima vez.\n"
+                "🩺 <code>/doctor</code> mostra o que está faltando.",
+            )
+            return
+        if job is None:  # unreachable, and cheaper than trusting that
+            return
+
+        # Announced before the thread starts, as in /run: begun first, the
+        # render can report a stage above the message that says it started.
+        self._say(chat_id, self._scheduled_announcement(job))
+        try:
+            threading.Thread(target=self._run_job, args=(job,), daemon=True).start()
+        except Exception:
+            # Out of threads, the job would stay set forever: every later batch
+            # refused for it, and nobody watching to notice. The loop logs it.
+            with self._lock:
+                if self._job is job:
+                    self._job = None
+            raise
+
+    def _scheduled_announcement(self, job: RenderJob) -> str:
+        """The unprompted batch, worded so it cannot be mistaken for an echo of
+        a /run. He has to be able to tell at a glance which batches he started
+        and which ones the cadence did."""
+        return (
+            "🌙 <b>Lote automático</b> — ninguém pediu, é a produção na hora dela.\n"
+            f"🎬 Fazendo {job.count} vídeo(s) de <code>{html.escape(job.niche_id)}</code>\n"
+            f"⏱ Leva uns {20 * job.count} min.\n"
+            "😴 Pode ignorar e seguir sua vida: mando o vídeo aqui quando sair.\n"
+            "⏸ Se preferir que eu pare, <code>/auto off</code>."
+        )
+
+    def _record_scheduled(self, job: RenderJob, succeeded: int) -> None:
+        """Tell the schedule how an unattended batch ended.
+
+        Nothing here may raise: it runs in the render thread's finally, where
+        an exception has no handler left above it.
+        """
+        if not job.scheduled or self.schedule is None:
+            return
+        try:
+            notice = self.schedule.record(succeeded)
+        except Exception:
+            logger.exception("could not record how the scheduled batch ended")
+            return
+        if notice:
+            self._say(job.chat_id, notice)
+
     # -- commands ----------------------------------------------------------
 
     def _cmd_start(self, chat_id: int, _: list[str]) -> str:
@@ -605,6 +829,7 @@ class GrowthBot:
             "👋 <b>Oi! Eu faço os vídeos pra você.</b>\n\n"
             "🎬 /run &lt;nicho&gt; [quantos] — começar um lote\n"
             "🎯 /tema &lt;assunto&gt; — um vídeo sobre o tema que você quiser\n"
+            "🌙 /auto [on|off|horas] — a produção automática\n"
             "📊 /status — o que estou fazendo agora\n"
             "🩺 /doctor [nicho] — conferir se está tudo configurado\n"
             "🗂 /niches — os packs e quanto rendem\n"
@@ -612,7 +837,9 @@ class GrowthBot:
             "📤 /last [n] — reenviar os vídeos mais recentes\n"
             "💾 /disk — quanto espaço os vídeos estão ocupando\n\n"
             "Comece com <code>/run ufo-sightings</code> 🛸\n"
-            "Vou avisando o progresso por aqui e mando o vídeo quando ficar pronto 😉"
+            "Vou avisando o progresso por aqui e mando o vídeo quando ficar pronto 😉\n\n"
+            "👻 Os vídeos de terror saem sozinhos, sem você pedir — veja em "
+            "<code>/auto</code>."
         )
 
     def _cmd_niches(self, _: int, __: list[str]) -> str:
@@ -769,6 +996,65 @@ class GrowthBot:
         threading.Thread(target=self._run_job, args=(job,), daemon=True).start()
         return ""
 
+    def _auto_usage(self) -> str:
+        """The three things /auto takes, in one line each."""
+        return (
+            "🌙 <b>Produção automática</b>\n"
+            "<code>/auto</code> — como está agora\n"
+            "<code>/auto on</code> · <code>/auto off</code> — ligar e desligar\n"
+            "<code>/auto 12</code> ou <code>/auto 12h</code> — 1 lote a cada 12 horas"
+        )
+
+    def _cmd_auto(self, chat_id: int, args: list[str]) -> str:
+        """Read and change the cadence from the phone.
+
+        The schedule decides itself when to render; this is the only way to see
+        what it decided, and the only way to stop it without an SSH session.
+        """
+        schedule = self.schedule
+        if schedule is None:
+            # A bot built without a schedule has no cadence to report. Saying
+            # so beats a traceback on a worker thread.
+            return (
+                "🤷 A produção automática não está ativa neste processo.\n"
+                "Dá pra começar um lote na mão com <code>/run &lt;nicho&gt;</code> 🎬"
+            )
+        if not args:
+            return schedule.describe()
+
+        option = args[0].strip().lower()
+        if option == "on":
+            # The calling chat, so turning it on here is also saying "deliver
+            # here" — the only chat we can be sure he is reading.
+            schedule.enable(chat_id)
+            return "▶️ Liguei a produção automática.\n\n" + schedule.describe()
+        if option == "off":
+            schedule.disable("desligada aqui no chat")
+            return "⏸ Desliguei a produção automática.\n\n" + schedule.describe()
+
+        try:
+            asked = float((option[:-1] if option.endswith("h") else option).replace(",", "."))
+        except ValueError:
+            return self._auto_usage()
+        # "nan" and "inf" parse as floats and would be clamped to the default
+        # without anyone being told the number was nonsense.
+        if asked != asked or asked in (float("inf"), float("-inf")):
+            return self._auto_usage()
+
+        stored = schedule.set_interval(asked)
+        notice = ""
+        if abs(stored - asked) > 0.01:
+            # Storing 4 when he asked for 1 and saying nothing is the kind of
+            # thing that gets found out weeks later, from a cadence that never
+            # matched the one he set.
+            notice = (
+                f"⚠️ Você pediu {asked:g}h, mas eu só consigo entre "
+                f"{MIN_INTERVAL_HOURS:g}h e {MAX_INTERVAL_HOURS:g}h — mais "
+                "rápido que isso os renders se atropelam, mais lento o canal "
+                f"parece abandonado.\nGuardei {stored:g}h.\n\n"
+            )
+        return notice + f"🗓 Pronto: 1 lote a cada {stored:g}h.\n\n" + schedule.describe()
+
     def _cmd_status(self, _: int, __: list[str]) -> str:
         with self._lock:
             job = self._job
@@ -879,7 +1165,17 @@ class GrowthBot:
         for name, size in sorted(rows.items(), key=lambda row: -row[1]):
             lines.append(f"• <code>{html.escape(_short_path(name))}</code> — {_mb(size)} MB")
         lines.append(f"\n📦 <b>Total: {_mb(total)} MB</b>")
-        if self._deletion_enabled():
+        # The setting, not the decision: "cannot read the file" also means no
+        # deleting, but blaming it on a config line nobody managed to read
+        # would send him looking for something that is not there.
+        setting = self._deletion_setting()
+        if setting is None:
+            lines.append(
+                "⚠️ Não consegui ler o config.toml, então por enquanto não "
+                "apago nada — prefiro gastar disco a jogar fora um vídeo que "
+                "você queria guardar."
+            )
+        elif setting:
             lines.append("🧹 Apago cada vídeo depois de te entregar ele aqui.")
         else:
             lines.append(
@@ -965,6 +1261,7 @@ class GrowthBot:
         "/niches": "_cmd_niches",
         "/run": "_cmd_run",
         "/tema": "_cmd_tema",
+        "/auto": "_cmd_auto",
         "/status": "_cmd_status",
         "/doctor": "_cmd_doctor",
         "/review": "_cmd_review",
@@ -994,6 +1291,13 @@ class GrowthBot:
                 f"Seu id de usuário no telegram é <code>{sender_id or 'desconhecido'}</code>.",
             )
             return
+
+        # Learn where the unattended batches go, from an authorised sender
+        # only: a server whose config.toml never listed a chat id would
+        # otherwise have nowhere to deliver, and a stranger's chat must never
+        # become the one it delivers to.
+        if self.schedule is not None:
+            self.schedule.adopt_chat(chat_id)
 
         parts = text.split()
         # Telegram appends @botname to commands in groups.
@@ -1106,7 +1410,22 @@ def run(app_config: dict[str, Any] | None = None) -> int:
         )
     logger.info(f"telegram bot @{name} polling; allowed users: {sorted(allowed) or 'none'}")
 
-    bot = GrowthBot(client, allowed)
+    # One allowed user is the normal case, and in a private chat his user id is
+    # also the chat id — so the first unattended batch has somewhere to go
+    # before anyone has typed anything. With several there is no way to tell
+    # whose chat is meant, and a guess would deliver every video to the wrong
+    # person; adopt_chat learns it from the first message instead.
+    schedule = Schedule(default_chat_id=next(iter(allowed)) if len(allowed) == 1 else 0)
+    bot = GrowthBot(client, allowed, schedule=schedule)
+    bot.start_scheduler()
+    # Logged at startup, because the cadence is the one setting nobody will
+    # ever see happen: the next batch is hours away and silent until it lands.
+    logger.info(
+        f"unattended production {'on' if schedule.enabled else 'off'}: one batch "
+        f"every {schedule.interval_hours:.0f}h, next pack {schedule.next_niche()}, "
+        f"delivering to chat {schedule.chat_id or 'nobody yet'}"
+    )
+
     try:
         poll_forever(bot, client)
     except KeyboardInterrupt:

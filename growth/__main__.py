@@ -5,14 +5,20 @@
     python -m growth produce storage/growth/plans/personal-finance-<stamp>
     python -m growth run ai-tools --count 3
     python -m growth ledger --limit 10
+    python -m growth auto --interval 12
+    python -m growth prune --older-than 7 --yes
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 from growth.configure import ConfigError, apply_updates, build_updates, mask
 from growth.doctor import FAIL, OK, WARN, run_checks
@@ -250,6 +256,345 @@ def _cmd_ledger(args: argparse.Namespace) -> int:
     return 0
 
 
+REPO_DIR = Path(__file__).resolve().parent.parent
+
+
+def _short_path(path: Path | str) -> str:
+    """A path the owner can paste, without the server's home directory in it."""
+    try:
+        return str(Path(path).resolve().relative_to(REPO_DIR))
+    except ValueError:
+        return str(path)
+
+
+def _mb(size: float) -> str:
+    return f"{size / 1_000_000:.1f} MB"
+
+
+def _duration(hours: float) -> str:
+    """A duration read without converting it.
+
+    schedule.py formats its own, but that one is built for the chat and speaks
+    Portuguese; this is the terminal's.
+    """
+    if hours < 1:
+        return f"{hours * 60:.0f}min"
+    if hours < 48:
+        whole = int(hours)
+        minutes = round((hours - whole) * 60)
+        if minutes >= 60:  # 11.999h is 12h, never 11h60
+            whole, minutes = whole + 1, 0
+        return f"{whole}h{minutes:02d}" if minutes else f"{whole}h"
+    return f"{hours / 24:.0f}d"
+
+
+def _interval_hours(raw: str) -> float:
+    """--interval accepts any number the schedule can clamp, but not a
+    non-number: nan and inf would be stored as the default without the clamp
+    ever reporting that the asked-for value was dropped."""
+    try:
+        value = float(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"hours must be a number, got {raw!r}")
+    if value != value or value in (float("inf"), float("-inf")):
+        raise argparse.ArgumentTypeError(f"hours must be a finite number, got {raw!r}")
+    return value
+
+
+def _days(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"days must be a number, got {raw!r}")
+    if value != value or value < 0 or value == float("inf"):
+        raise argparse.ArgumentTypeError(f"days must be zero or more, got {raw!r}")
+    return value
+
+
+# -- auto ------------------------------------------------------------------
+
+
+def _cadence_note(default_hours: float) -> list[str]:
+    """Why the default cadence is the default, where the owner will see it.
+
+    Compressed from the reasoning at the top of growth/schedule.py; the whole
+    argument is there and the numbers are not ours to round.
+    """
+    return [
+        f"why {_duration(default_hours)}: buffer's analysis of 11.4M tiktok posts puts the best",
+        "views-per-post band at 6-10 posts/week, and two slots a day is one video per",
+        "day for each of the two language channels. a render costs ~20 min of two cores,",
+        "so the box absorbs both overnight without competing with anything you are doing.",
+    ]
+
+
+def _cmd_auto(args: argparse.Namespace) -> int:
+    # Imported on use, as in `bot`: the schedule pulls in the logger and the
+    # niche directory, and neither is needed by the other subcommands.
+    from growth.schedule import (
+        AUTO_PAUSE_FAILURES,
+        DEFAULT_INTERVAL_HOURS,
+        HORROR_ROTATION,
+        MAX_INTERVAL_HOURS,
+        MIN_INTERVAL_HOURS,
+        STATE_PATH,
+        Schedule,
+    )
+
+    schedule = Schedule()
+
+    # Interval first, then the switch: `--on` counts the next slot from now, so
+    # it has to see the cadence it is going to wait out.
+    stored: float | None = None
+    if args.interval is not None:
+        stored = schedule.set_interval(args.interval)
+    if args.on:
+        schedule.enable()
+    elif args.off:
+        schedule.disable()
+
+    interval = schedule.interval_hours
+    per_day = 24 / interval if interval else 0.0
+    remaining = schedule.seconds_until_next()
+    rotation = list(HORROR_ROTATION)
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "enabled": schedule.enabled,
+                    "interval_hours": interval,
+                    "videos_per_day": per_day,
+                    "videos_per_week": per_day * 7,
+                    "next_niche": schedule.next_niche(),
+                    "seconds_until_next": max(remaining, 0.0),
+                    "overdue": remaining <= 0,
+                    "paused_reason": schedule.paused_reason,
+                    "chat_id": schedule.chat_id,
+                    "rotation": rotation,
+                    "default_interval_hours": DEFAULT_INTERVAL_HOURS,
+                    "min_interval_hours": MIN_INTERVAL_HOURS,
+                    "max_interval_hours": MAX_INTERVAL_HOURS,
+                    "auto_pause_failures": AUTO_PAUSE_FAILURES,
+                    "state_path": str(STATE_PATH),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    print()
+    print(f"auto:      {'on' if schedule.enabled else 'off'}")
+    print(
+        f"interval:  {_duration(interval)}"
+        f"  ({per_day:.0f} video(s)/day, {per_day * 7:.0f}/week)"
+    )
+    print(f"next pack: {schedule.next_niche()}")
+    if not schedule.enabled:
+        print("next slot: not scheduled, auto is off")
+    elif remaining <= 0:
+        print("next slot: now, the bot takes it on its next tick")
+    else:
+        print(f"next slot: in {_duration(remaining / 3600)}")
+    if schedule.paused_reason:
+        print(f"paused:    {schedule.paused_reason}")
+    print(f"rotation:  {' -> '.join(rotation)}")
+    print(f"state:     {_short_path(STATE_PATH)}")
+    print()
+    for line in _cadence_note(DEFAULT_INTERVAL_HOURS):
+        print(line)
+
+    # Said last, and on stderr, because it is the one line that contradicts
+    # what was asked for; exit stays 0 because a value really was stored.
+    if stored is not None and abs(stored - args.interval) > 1e-9:
+        print(
+            f"\nwarning: {args.interval:g}h is outside the allowed "
+            f"{MIN_INTERVAL_HOURS:g}-{MAX_INTERVAL_HOURS:g}h band; "
+            f"stored {stored:g}h instead",
+            file=sys.stderr,
+        )
+    return 0
+
+
+# -- prune -----------------------------------------------------------------
+
+# A task directory touched this recently is treated as a render in flight and
+# is never a candidate, whatever --older-than says. The bot and the timer both
+# render unattended, so a batch in progress is the normal case, and a render
+# takes about twenty minutes with quiet stretches inside it (one long model
+# call, one long voice call) during which nothing under the directory changes.
+_PRUNE_MIN_QUIET_SECONDS = 3600.0
+
+# The shape purge_task() accepts; anything else under storage/tasks is left
+# alone rather than listed as a candidate it would then silently refuse.
+_TASK_DIR_PATTERN = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+def _tree_stats(path: Path) -> tuple[int, float]:
+    """Apparent bytes and the newest mtime anywhere in a tree, in one walk.
+
+    cleanup.py sizes a tree the same way but keeps that private, and it has no
+    mtime of its own to offer. Both numbers come from one walk because the
+    second one decides whether the first may be deleted, and two walks could
+    disagree. Symlinks count as the link and are never followed, so a link out
+    of the tree neither inflates the size nor votes on how live it is.
+    """
+    try:
+        info = path.lstat()
+    except OSError:
+        return 0, 0.0
+    newest = info.st_mtime
+    if path.is_symlink() or not path.is_dir():
+        return info.st_size, newest
+
+    total = 0
+    for parent, directories, files in os.walk(path, followlinks=False):
+        for name in (*directories, *files):
+            try:
+                info = os.lstat(os.path.join(parent, name))
+            except OSError:
+                # Vanished mid-walk: not ours to count, and a tree that is
+                # changing under us is exactly what the mtime guard catches.
+                continue
+            newest = max(newest, info.st_mtime)
+            if not os.path.isdir(os.path.join(parent, name)):
+                total += info.st_size
+    return total, newest
+
+
+def _ledger_by_task() -> dict[str, dict[str, Any]]:
+    """Ledger rows keyed by task id, so a leftover directory can be named.
+
+    The directory alone says nothing about whether a video came out of it; the
+    ledger is the only place that knows, and the owner cares which.
+    """
+    if not LEDGER_PATH.is_file():
+        return {}
+    rows: dict[str, dict[str, Any]] = {}
+    for line in LEDGER_PATH.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            # A row half-written by a crash must not block reclaiming disk.
+            continue
+        task_id = str(row.get("task_id") or "") if isinstance(row, dict) else ""
+        if task_id:
+            rows[task_id] = row
+    return rows
+
+
+def _classify(row: dict[str, Any] | None) -> tuple[str, str]:
+    """What this leftover directory is, and what the owner loses with it."""
+    if row is None:
+        return "orphan", "not in the ledger; the render died before it filed anything"
+    subject = f"{row.get('niche_id', '')}: {row.get('subject', '')}".strip(": ")
+    if row.get("published"):
+        return "delivered", f"{subject} (already sent to telegram)"
+    if row.get("status") == "succeeded" and row.get("files"):
+        kept = _short_path(row["files"][0])
+        return "rendered", f"{subject} (video kept at {kept})"
+    stage = row.get("failed_stage") or row.get("error") or "unknown stage"
+    return "failed", f"{subject} (render failed: {str(stage)[:48]})"
+
+
+def _disk_lines(report: dict[str, int]) -> list[str]:
+    lines = [f"  {_short_path(root):<28} {_mb(size):>10}" for root, size in report.items()]
+    lines.append(f"  {'total':<28} {_mb(sum(report.values())):>10}")
+    return lines
+
+
+def _cmd_prune(args: argparse.Namespace) -> int:
+    # Imported on use, as in `bot`: cleanup reaches into the engine's config,
+    # and a broken install there must not cost the other subcommands.
+    from growth.cleanup import TASKS_DIR, disk_report, purge_task
+
+    # The quiet floor wins over --older-than, so `--older-than 0 --yes` still
+    # cannot take the directory of the render that is running right now.
+    quiet_seconds = max(args.older_than * 86400.0, _PRUNE_MIN_QUIET_SECONDS)
+    cutoff = time.time() - quiet_seconds
+
+    rows = _ledger_by_task()
+    candidates: list[dict[str, Any]] = []
+    held = 0
+    try:
+        entries = sorted(TASKS_DIR.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        if not _TASK_DIR_PATTERN.fullmatch(entry.name):
+            continue
+        size, touched = _tree_stats(entry)
+        if touched > cutoff:
+            held += 1
+            continue
+        kind, detail = _classify(rows.get(entry.name))
+        candidates.append(
+            {"path": entry, "id": entry.name, "bytes": size, "kind": kind, "detail": detail}
+        )
+
+    print("\ndisk now:")
+    for line in _disk_lines(disk_report()):
+        print(line)
+
+    window = _duration(quiet_seconds / 3600)
+    if not candidates:
+        print(f"\nnothing to prune: no task directory has been idle for {window}")
+        if held:
+            print(f"{held} directory(ies) still active, left alone")
+        return 0
+
+    total = sum(item["bytes"] for item in candidates)
+    failures = 0
+    freed = 0
+    # Deleted first and reported after, so cleanup's own log of what it removed
+    # does not land in the middle of the table the owner is reading.
+    for item in candidates:
+        if not args.yes:
+            continue
+        # Re-measured right before the delete: scanning costs a walk per
+        # directory, and a render may have started writing in one since.
+        _, touched = _tree_stats(item["path"])
+        if touched > time.time() - _PRUNE_MIN_QUIET_SECONDS:
+            item["kind"] = "skip"
+            item["detail"] = "touched while this ran, left alone"
+            held += 1
+            continue
+        freed += purge_task(item["id"])
+        if item["path"].exists():
+            failures += 1
+            item["kind"] = "FAIL"
+            item["detail"] = "not removed; see the log above"
+
+    verb = "removed" if args.yes else "would remove"
+    print(f"\n{verb} {len(candidates)} task directory(ies) idle for over {window}:")
+    for item in candidates:
+        print(f"  [{item['kind']:<9}] {item['id'][:8]} {_mb(item['bytes']):>10}  {item['detail']}")
+
+    print()
+    if held:
+        print(f"{held} directory(ies) still active or newer than that, left alone")
+    if args.yes:
+        print(f"freed {_mb(freed)}")
+        print("\ndisk after:")
+        for line in _disk_lines(disk_report()):
+            print(line)
+        if failures:
+            print(f"error: {failures} directory(ies) could not be removed", file=sys.stderr)
+            return 1
+        return 0
+
+    print(f"dry run: nothing was removed; would free {_mb(total)}")
+    print(f"\nto remove them:\n  python -m growth prune --older-than {args.older_than:g} --yes")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="growth",
@@ -385,10 +730,53 @@ def main(argv: list[str] | None = None) -> int:
     ledger.add_argument("--limit", type=int, default=20)
     ledger.set_defaults(func=_cmd_ledger)
 
+    auto = subparsers.add_parser(
+        "auto", help="show or change the cadence the bot renders on without being asked"
+    )
+    switch = auto.add_mutually_exclusive_group()
+    switch.add_argument(
+        "--on", action="store_true", help="render on the cadence from now on"
+    )
+    switch.add_argument(
+        "--off", action="store_true", help="stop rendering unasked; settings are kept"
+    )
+    auto.add_argument(
+        "--interval",
+        type=_interval_hours,
+        default=None,
+        metavar="HOURS",
+        help="hours between videos, 4-168; outside that band it is clamped",
+    )
+    auto.add_argument("--json", action="store_true", help="machine readable output")
+    auto.set_defaults(func=_cmd_auto)
+
+    pruning = subparsers.add_parser(
+        "prune", help="reclaim the disk left by failed renders and timer batches"
+    )
+    pruning.add_argument(
+        "--yes",
+        action="store_true",
+        help="actually delete; without it this only reports what it would delete",
+    )
+    pruning.add_argument(
+        "--older-than",
+        type=_days,
+        default=7.0,
+        metavar="DAYS",
+        help="only touch directories idle for longer than this, default 7",
+    )
+    pruning.set_defaults(func=_cmd_prune)
+
     args = parser.parse_args(argv)
     try:
         return args.func(args)
     except (NicheError, PlanError, ProduceError, ConfigError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except ImportError as exc:
+        # `auto` and `prune` load their modules on use, so a half-installed
+        # checkout fails here rather than at startup; a traceback would read
+        # like a crash when the answer is a missing dependency.
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except BrokenPipeError:
