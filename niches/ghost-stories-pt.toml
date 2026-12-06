@@ -37,12 +37,21 @@ pain_points = [
 angles = [
     "lugar-de-muitos-relatos: um lugar com décadas de relatos, e o que eles têm em comum",
     "uma-noite: uma única noite em um único lugar, do começo ao fim",
-    "versão-do-lugar: a versão que a cidade conta contra a versão vendida ao turista",
+    # Mesmo slug e mesma posição que o folk-horror-pt usava, então em um lote
+    # de 3 ou mais os dois packs recebiam o ângulo idêntico no mesmo briefing.
+    # Especificado para o que só esta faixa tem: o lugar que cobra entrada
+    # pela própria fama. No folk-horror a divisão é sobre um costume.
+    "versão-de-bilheteria: o que o lugar vende sobre si contra o que a vizinhança conta",
     "explicado-depois: um causo conhecido que acabou tendo causa comum",
     "objeto-assombrado: uma coisa em vez de um prédio, e por onde ela passou",
     "o-cético: a história contada por quem entrou sem acreditar",
     "origem-da-lenda: como o causo começou e o que ele foi ganhando pelo caminho",
-    "a-regra: a regra local sobre uma porta, uma estrada ou uma hora, e o causo contado para fazer cumprir",
+    # Era "a-regra: a regra local sobre uma porta, uma estrada ou uma hora".
+    # Regra e consequência é a unidade do folk-horror-pt, dita no prompt dele,
+    # então esse ângulo punha os dois canais contando a mesma história -- uma
+    # audiência dividida em duas. Re-apontado para o que só um pack de
+    # assombração faz com um lugar: o relato de quem trabalhava nele.
+    "quem-trabalhava-ali: o lugar descrito por quem ficava nele depois que fechava",
     # The mirror of explicado-depois, and the one structure the other eight
     # cannot produce: a script that is unresolved on purpose. The appetite for
     # it is real, but only if the competing explanations are all given room
@@ -134,7 +143,9 @@ seed_topics = [
     "a versão que a cidade conta contra a versão vendida ao turista",
     "um causo que uma explicação comum resolveu por inteiro",
     "um objeto que carregou a história de dono para dono",
-    "uma regra local sobre uma porta, uma estrada ou uma hora, e o causo contado para fazer cumprir",
+    # A forma "regra e consequência" saiu com o ângulo acima: é do
+    # folk-horror-pt. No lugar, o mesmo prédio contado de dentro.
+    "um prédio descrito por quem o trabalho obrigava a ficar nele de madrugada",
     "um sanatório ou hospital antigo que fechou de uma vez, e o que descreve quem apagou a luz da última ala",
     "um teatro antigo em que os relatos se juntam sempre na mesma poltrona, na mesma escada ou na mesma porta, e não no prédio inteiro",
     "um farol no litoral em que os faroleiros se trocaram por décadas e o relato continuou o mesmo",

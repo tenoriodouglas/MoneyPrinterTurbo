@@ -32,12 +32,21 @@ pain_points = [
 angles = [
     "long-haunted-place: one location with a long record of accounts, and what they have in common",
     "one-night: a single night at a single place, told start to finish",
-    "local-versus-tourist: the version the town tells against the version sold at the gate",
+    # Narrowed to the ticketed attraction, which only this lane has. In
+    # folk-horror the same split is about a custom, and leaving both general
+    # had the two packs producing the same script.
+    "sold-at-the-gate: what a place charges admission to say about itself, against what the street says",
     "explained-later: a well-known account that turned out to have an ordinary cause",
     "haunted-object: a thing rather than a building, and where it has been",
     "the-skeptic: the story as told by the person who walked in not believing it",
     "origin-of-the-legend: how the tale started, and what it picked up along the way",
-    "the-rule: the local rule about a door, a road or an hour, and the story told to enforce it",
+    # Was "the-rule: the local rule about a door, a road or an hour". A rule
+    # and its consequence is folk-horror's defining unit, stated in that
+    # pack's own prompt, so this angle had the two channels telling the same
+    # story -- which is one audience split in half. Re-aimed at what only a
+    # hauntings pack can do with a room: the account of the people who worked
+    # in it rather than the legend the town enforces.
+    "the-people-who-worked-there: the place as the night staff who kept it describe it",
     # The mirror of explained-later, and the one structure the other eight
     # cannot produce: a script that is unresolved on purpose. The appetite for
     # it is real, but only if the competing explanations are all given room
@@ -120,13 +129,21 @@ seed_topics = [
     "the version a town tells against the version sold to visitors",
     "a legend that a later explanation fully accounted for",
     "an object that carried its story from owner to owner",
-    "a rule about a road or a door, and the tale told to keep people to it",
+    # The rule-and-consequence shape left with the angle above: it belongs to
+    # folk-horror. What replaces it is the same place told from the inside.
+    "a building described by the people whose job kept them in it after dark",
     "a hospital wing or sanatorium that emptied inside a single year, and what the last people out of it described",
     "a theatre where the accounts gather around one seat, one stair or one door rather than the building",
     "an isolated post such as a lighthouse, where the keepers were replaced again and again and the account was not",
     "a ship, in dock or at sea, and the compartment the crew found reasons not to enter",
     "two accounts of the same place a century apart, and the one detail both of them keep",
-    "a group who went out together for a single night, and the account of it nobody has been able to settle",
+    # Deliberately NOT "a group who went out for one night and never came
+    # back": there is exactly one famous story of that shape, nine real named
+    # people died in it, and this pack forbids retelling a real death as
+    # entertainment three separate ways. The seed pointed straight at the
+    # thing the limits forbid, and the seed is what reaches the model every
+    # time. The unresolved-account shape survives without the body count.
+    "a single building where two separate accounts a century apart describe the same detail",
 ]
 # Scene descriptions, not keywords: the image model draws what it is told, so
 # these describe a frame rather than a topic. The last four are here because
@@ -145,7 +162,10 @@ visual_terms = [
     "rows of empty seats in a dark theatre lit only by the glow from the orchestra pit",
     "a disused hospital ward with iron bedframes and tall windows under a grey dawn",
     "the empty deck of an old steel ship at night with mooring ropes and one lit porthole",
-    "a small canvas tent alone on an open snowfield at night with a lantern beside it",
+    # Was a tent alone on a snowfield, which paired with the seed above to
+    # name one real tragedy. An interior frame instead, which is what this
+    # lane is for.
+    "a hotel ballroom with the chairs stacked and one chandelier still lit",
 ]
 
 [video]

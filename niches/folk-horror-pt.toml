@@ -53,7 +53,10 @@ angles = [
     "o-que-responde-na-mata: o som que vem de dentro do mato fechado, e a regra sobre responder",
     "figura-na-estrada: alguém parado na estrada de terra à noite, e o que se faz e não se faz",
     "mesma-regra-outro-nome: a mesma proibição amarrada a figuras diferentes de estado para estado",
-    "a-paisagem-que-guarda: o rio, a encruzilhada, o cerrado seco — o lugar como parte da regra",
+    # The crossroads used to be named here and is not any more: it is a sacred
+    # site in Umbanda and Candomblé, and naming it as a dread setting pulls the
+    # scripts straight into the coding the hardest limit below forbids.
+    "a-paisagem-que-guarda: o rio, a várzea alagada, o cerrado seco — o lugar como parte da regra",
 ]
 system_prompt = """
 Você escreve roteiros de narração, em português do Brasil, para um canal sem
@@ -126,16 +129,23 @@ Limites próprios desta pauta, e eles não se negociam:
   histórias dizem; você não dá instrução. Nenhuma receita de invocação, em
   nenhuma forma, nem de brincadeira.
 """
+# Fewer words than the English pack for the same seconds, which is the band the
+# other pt packs settled on: Portuguese runs more syllables per word, so 180-220
+# read at this pack's slower rate overruns the 85 seconds it claims.
 script_guidance = """
-Mire 180 a 220 palavras, o que dá 70 a 85 segundos de narração. O TikTok só
+Mire 170 a 210 palavras, o que dá 70 a 85 segundos de narração. O TikTok só
 paga acima de um minuto, então não entregue curto.
 Estrutura: o lugar e o costume daquele lugar, quem passou por cima dele, o que
 as histórias dizem que veio depois, e a imagem que ficou. Gaste mais palavras
 no terceiro trecho, que é onde o medo é construído de fato, e deixe a regra
 clara já nas primeiras frases — é ela que quem assiste repassa.
 """
+# Whole clauses, not fragments, where the prompt needs the same words back:
+# plan.py injects this list as "never use these phrasings", and the prompt
+# requires saying plainly that a story is not proven, so banning "história real"
+# also banned "não é uma história real". A clause cannot be hit by its negation.
 banned_phrases = [
-    "história real",
+    "isso aconteceu de verdade",
     "a lenda mais assustadora do Brasil",
     "diga o nome três vezes",
     "parte 2 amanhã",
@@ -147,34 +157,52 @@ banned_phrases = [
     "inscreva-se no canal",
     "comenta aí se você é corajoso",
 ]
-# Subject descriptions, not titles. Weighted toward the whistling prohibition
-# because it is the one motif this market reliably rewards right now, and it is
-# the rare case where the same rule is attached to four separate figures, which
-# is itself an episode.
+# Shapes of story, not famous names, the same principle the English pack and
+# ghost-stories-pt are written on: the list reaches the script model as subject
+# matter, and a row of proper nouns would buy ten videos built the same way and
+# then nothing. plan.py refuses the last 60 subjects by normalised text, which
+# catches a reused title and not Curupira retold under a new one. A figure may
+# appear as an example inside a shape; it is never the entry itself. The
+# whistling prohibition keeps one entry rather than three: it is the motif this
+# market rewards hardest, but three figures carrying it is one episode.
 seed_topics = [
-    "a proibição de assobiar depois que escurece, e as quatro figuras diferentes a que ela aparece amarrada em regiões diferentes",
-    "o assobio que vem de dentro da mata e o que as histórias dizem sobre responder, como contam do Curupira",
-    "a Matinta Pereira, que assobia na madrugada e pede tabaco, e o combinado que a gente do Norte diz que se faz com ela",
-    "o boné do Saci Pererê como aviso e não como piada, e o que contam de quem levou",
-    "a Cuca e a regra que mãe e avó usavam de verdade com criança que não obedecia",
-    "a Menina Serpente e um cemitério na Paraíba, e como a versão muda de cidade para cidade",
-    "uma proibição que pertence só a uma região do Nordeste e não é contada em nenhum outro estado",
-    "uma figura do folclore que existe para guardar alguma coisa em vez de caçar alguém, como contam da Caipora ou da Mãe-do-Ouro",
+    "a proibição de assobiar depois que escurece, e o que as histórias dizem que vem responder a quem assobia",
+    "um costume que servia para alguma coisa prática, e a figura que apareceu depois para fazer cumprir",
+    "a mesma proibição amarrada a figuras de nomes diferentes de um estado para outro",
+    "uma figura que existe para guardar a mata, a caça ou o ouro em vez de caçar alguém, como contam da Caipora",
+    "uma figura encontrada na estrada de terra à noite, e o que o costume do lugar diz que se faz e o que não se faz",
+    "um aviso que mãe e avó de uma região usavam de verdade com criança, e a figura que carregava o aviso",
+    "uma proibição que pertence a uma só região e não é contada em nenhum outro estado",
+    "uma regra sobre uma hora certa da noite, o que não se faz naquele intervalo e desde quando",
+    "um ser de tradição indígena ou afro-brasileira contado como história daquele povo, dizendo o nome do povo e de onde a história vem",
+    "uma lenda cujo detalhe mudou quando a cidade passou a vendê-la em festa, folheto e feira, e a versão que o pessoal do lugar ainda conta",
 ]
 # Scene descriptions, not keywords: the image model draws what it is told, so
 # these describe a frame rather than a topic. They stay in ENGLISH like the
 # prompt template below, because the image model is what reads them; only the
 # narration is Portuguese. Brazilian landscape, held at distance - no faces, no
-# wounds, nothing written in frame.
+# wounds, nothing written in frame. Thirteen rather than the eight this pack
+# shipped with: at 100 seconds and a five-second clip the engine asks for 18 to
+# 21 terms per video, so eight meant every single frame of the pack appeared in
+# every video whatever the subject, and most of the second half was the same
+# landscape drawn twice. There is no crossroads frame, and that is deliberate:
+# the crossroads is a sacred site in Umbanda and Candomblé, a crossroads staged
+# as night-time dread is how Brazilian horror codes those religions as evil, and
+# a term in a list this short is generated every time.
 visual_terms = [
     "a wall of dense tangled rainforest at night seen from a small clearing, moonlight on wet leaves",
     "an empty red dirt road at dusk running between two walls of tall forest",
     "a dry cerrado plain under a huge night sky with one twisted low tree in silhouette",
     "a cracked sertão landscape of pale stone and thorn scrub under a full moon",
     "a wide dark river at night with mist on the surface and a wooden canoe tied to the bank",
-    "an earth crossroads at night with a leaning wooden post and no signage",
     "the edge of a treeline seen across a field of tall grass under a low moon",
     "an oil lantern standing alone on the bare ground of a forest path, its light small against the dark",
+    "a wooden farm gate left open in a barbed-wire fence at night, bare pasture on both sides",
+    "a flooded igapó forest at first light, straight tree trunks standing in still black water",
+    "a long sandbank on a wide river at dusk with the forest wall far away on the other side",
+    "a valley of forest hills filled with mist before sunrise, seen from a ridge above it",
+    "a stand of tall bamboo at night, pale stalks packed close with no gap to see through",
+    "a grove of babaçu palms at dusk standing in flooded ground, their crowns against a bare sky",
 ]
 
 [video]

@@ -365,6 +365,14 @@ class Schedule:
         in silence.
         """
         with self._lock:
+            if not self._state["enabled"]:
+                # Already off, by hand or by an earlier pause. Without this, a
+                # batch still in flight when the owner sent /auto off finished,
+                # recorded a failure, and overwrote his reason with "3 lotes
+                # seguidos sem vídeo" -- so the bot announced that it had
+                # paused itself seconds after he paused it, and /auto
+                # misreported why it was off from then on.
+                return ""
             if succeeded > 0:
                 self._state["failures"] = 0
                 self._save()
@@ -388,13 +396,28 @@ class Schedule:
     # -- chat-facing -------------------------------------------------------
 
     def describe(self) -> str:
-        """The schedule as a line for the chat, in the operator's language."""
+        """The schedule as a line for the chat, in the operator's language.
+
+        Every value comes out of ONE lock acquisition. It used to snapshot
+        some of them, release, and then call next_niche() and
+        seconds_until_next(), which each take the lock again --- so a claim
+        landing in either gap produced a reply that named the pack currently
+        rendering as the next one, gave the post-claim countdown, and said no
+        batch had ever run, all in three consecutive lines.
+        """
+        packs = self._packs()
+        moment = self._now()
         with self._lock:
             enabled = bool(self._state["enabled"])
             interval = float(self._state["interval_hours"])
             reason = str(self._state["paused_reason"])
             last = float(self._state["last_run"])
             failures = int(self._state["failures"])
+            position = int(self._state["position"])
+        next_pack = packs[position % len(packs)]
+        remaining = (
+            0.0 if last <= 0 else _not_in_the_future(last, moment) + interval * 3600 - moment
+        )
         per_day = 24 / interval if interval else 0
         if not enabled:
             text = "⏸ <b>Produção automática: desligada</b>"
@@ -409,11 +432,17 @@ class Schedule:
 
         lines = [
             "▶️ <b>Produção automática: ligada</b>",
+            # Phrased per week below one a day. At the 168h ceiling "~0 por
+            # dia" was literally what it printed, and a running schedule that
+            # reports zero videos per day reads as broken.
             f"🗓 1 vídeo a cada {_hours(interval)} "
-            f"(~{per_day:.0f} por dia, ~{per_day * 7:.0f} por semana)",
-            f"🎬 próximo pack: <code>{html.escape(self.next_niche())}</code>",
+            + (
+                f"(~{per_day:.0f} por dia, ~{per_day * 7:.0f} por semana)"
+                if per_day >= 1
+                else f"(~{per_day * 7:.1f} por semana)".replace(".0 ", " ")
+            ),
+            f"🎬 próximo pack: <code>{html.escape(next_pack)}</code>",
         ]
-        remaining = self.seconds_until_next()
         if remaining <= 0:
             lines.append("⏱ próximo lote: agora")
         else:
@@ -431,7 +460,13 @@ class Schedule:
 def _hours(hours: float) -> str:
     """A duration a person reads without converting it."""
     if hours < 1:
-        return f"{hours * 60:.0f} min"
+        minutes = hours * 60
+        # Rounded up, never down to zero while there is still time to wait:
+        # "faltam 0 min" followed by half a minute of nothing reads as stuck.
+        # And 59.6 minutes rounded to "60 min" was a unit that does not exist.
+        if minutes >= 59.5:
+            return "1h"
+        return f"{max(round(minutes), 1):.0f} min"
     if hours < 48:
         whole = int(hours)
         minutes = round((hours - whole) * 60)

@@ -38,7 +38,11 @@ angles = [
     "the-warning-figure: a figure that exists to keep people home, not to kill them",
     "the-thing-in-the-landscape: the forest, the bog, the pass or the loch as the real character",
     "the-sound-at-night: whistles, knocks and calls from the dark, and the rule about answering",
-    "cursed-ground: a place with a reputation older than anyone who lives near it",
+    # A place with a reputation and nothing else is the hauntings pack's unit,
+    # so the ground here has to carry the rule: what is not done on it, by whom
+    # and on whose authority, which is the one thing a haunted-place script
+    # cannot produce.
+    "cursed-ground: land people still keep off, the terms they keep to, and who set them",
     "one-traveller: a single person on a single road, told from setting out to morning",
 ]
 system_prompt = """
@@ -100,6 +104,11 @@ Limits this subject carries that the hauntings pack does not:
   story belongs to and tell it as that culture's story, not as a generic
   monster pulled out of a bestiary. Where a tradition asks that a being not be
   named or described for entertainment, respect that and pick another story.
+  Do not wait until you are certain a tradition has asked. The Navajo
+  skinwalker and the Algonquian wendigo have asked, and neither is told here
+  under any spelling, nickname or euphemism. Where you cannot say who tells a
+  being's story and whether they publish it themselves, take that as an answer
+  and pick another story.
 - Never present a real community's religion or practice as evil, as witchcraft,
   or as the horror of the piece. The horror is in the landscape and the broken
   rule, never in somebody's faith.
@@ -135,13 +144,25 @@ seed_topics = [
     "a path through a forest that nobody steps off, and the reason given for it",
     "a figure met on a night road who is a warning rather than a hunter",
     "a knock or a voice at a door that the local rule says you never open to",
-    "a fort or castle with a reputation older than the village beneath it",
+    # Was a fort or castle with a reputation: a building with a record of
+    # accounts is the hauntings pack's unit, and this prompt's own rule is a
+    # rule and its consequence, not a haunted building. An hour keeps the same
+    # custom shape without crossing the lane.
+    "an hour or a date in the year when something is not done outdoors, and the account of someone who did it anyway",
     "a stretch of mountain or water people avoid, and the account that made them avoid it",
-    "a creature from a living tradition, told as that tradition tells it",
+    # Scoped to traditions that publish and sell their own tales. An open call
+    # for a creature from a living tradition lands on the few beings whose
+    # communities have asked that they not be told for entertainment, because
+    # those are the best-known names and the first ones reached for.
+    "a creature from a tradition with its own published folktale collections - Irish, Norse, Japanese, Slavic - told the way those collections tell it",
 ]
 # Scene descriptions, not keywords: the image model draws what it is told, so
 # these describe a frame rather than a topic. Landscape does the work in this
-# pack, which is why nobody's face is ever close enough to read.
+# pack, which is why nobody's face is ever close enough to read. Fourteen
+# rather than eight because the generator wants one term per clip across the
+# whole hundred seconds: at eight, every term was spent on every video, so half
+# the scenes were a second draw of a frame already shown and the landscapes
+# never changed whatever the story was.
 visual_terms = [
     "a dark pine treeline at the far edge of a moonlit field, nothing visible between the trunks",
     "an empty dirt road running into fog at night, flanked by low stone walls",
@@ -151,6 +172,12 @@ visual_terms = [
     "a narrow mountain pass in low cloud with loose scree and no sign of a path",
     "a lantern left burning on a stone doorstep, the doorway behind it dark",
     "a flooded peat bog at first light with mist lying flat across the water",
+    "a narrow footpath between close birch trunks, the ground either side of it untrodden",
+    "a crossroads of two cart tracks in open farmland under a full moon",
+    "a line of weathered standing stones on bare moorland at dusk",
+    "a low stone bridge over fast black water in a steep wooded gorge",
+    "a bare hillside in the last hour before dawn, a thin band of light behind the ridge",
+    "a single thorn tree left standing in a cleared field, rags tied to its lower branches",
 ]
 
 [video]
