@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import sys
@@ -143,6 +144,36 @@ class TestByteCountIsWhatWasFreed(CleanupCase):
         self.assertEqual(cleanup_module.purge_task(TASK_ID), expected)
         self.assertTrue(victim.is_file())
 
+    def test_a_hard_linked_file_frees_nothing_while_another_link_holds_it(self):
+        """The number goes to the owner as megabytes. Removing one link to an
+        inode releases nothing while another link keeps the content alive, so
+        counting its size is telling him space was reclaimed that never was.
+        The whole mechanism could be deleted without a test noticing."""
+        folder = self._task_dir({"final-1.mp4": 4000})
+        keeper = self.outside / "kept.mp4"
+        os.link(folder / "final-1.mp4", keeper)
+        self.assertEqual(cleanup_module.purge_task(TASK_ID), 0)
+        self.assertTrue(keeper.is_file(), "the other link went too")
+
+    def test_an_inode_linked_twice_inside_one_tree_is_counted_once(self):
+        """Both links go with the tree, so the content really is released --
+        once, not twice."""
+        folder = self._task_dir({"final-1.mp4": 4000})
+        os.link(folder / "final-1.mp4", folder / "copy.mp4")
+        self.assertEqual(cleanup_module.purge_task(TASK_ID), 4000)
+
+    def test_a_symlinked_directory_is_not_walked_into(self):
+        """Following it would count a tree the delete never touches, and could
+        count the same bytes twice."""
+        folder = self._task_dir({"final-1.mp4": 400})
+        target = self.outside / "big"
+        target.mkdir()
+        (target / "huge.mp4").write_bytes(b"h" * 90_000)
+        (folder / "shortcut").symlink_to(target)
+        freed = cleanup_module.purge_task(TASK_ID)
+        self.assertLess(freed, 90_000, "it walked through a symlinked directory")
+        self.assertTrue((target / "huge.mp4").is_file())
+
     def test_a_second_purge_adds_nothing_to_the_total(self):
         """A retry must not let the same bytes be reported twice."""
         self._task_dir({"final-1.mp4": 900})
@@ -269,9 +300,26 @@ class TestPathsOutsideTheRootsAreRefused(CleanupCase):
             "the delivered root": str(self.delivered),
             "the tasks root": str(self.tasks),
             "a relative path": "../outside/repo/config.toml",
+            "an absolute relative-shaped path": str(self.outside / "repo"),
             "an empty string": "",
             "a bare dot": ".",
+            # A niche folder INSIDE the delivered root, which the real
+            # storage/growth/out holds one of per pack. Containment accepts it
+            # -- it is properly inside a removable root -- and the root check
+            # does not match it, so the only thing between a ledger row naming
+            # it and rmtree on a whole pack's collected videos is the
+            # regular-file test. Both guards could be deleted one at a time
+            # without any test noticing, because each was covered by the other.
+            "a pack folder inside the delivered root": str(
+                self.delivered / "ghost-stories"
+            ),
+            "a trailing newline": str(self.delivered) + "/real.mp4\n",
         }
+        (self.delivered / "ghost-stories" / "2026-12-06").mkdir(parents=True)
+        (self.delivered / "ghost-stories" / "2026-12-06" / "final-1.mp4").write_bytes(
+            b"k" * 900
+        )
+        (self.delivered / "real.mp4").write_bytes(b"n" * 300)
         for label, entry in hostile.items():
             with self.subTest(label):
                 self.assertEqual(
@@ -281,6 +329,14 @@ class TestPathsOutsideTheRootsAreRefused(CleanupCase):
         self.assertTrue(ledger.is_file())
         self.assertTrue(self.delivered.is_dir())
         self.assertTrue(self.tasks.is_dir())
+        self.assertTrue(
+            (self.delivered / "ghost-stories" / "2026-12-06" / "final-1.mp4").is_file(),
+            "a whole pack's collected videos were removed",
+        )
+        self.assertTrue(
+            (self.delivered / "real.mp4").is_file(),
+            "whitespace retargeted the delete onto the neighbour",
+        )
 
     def test_one_bad_entry_does_not_stop_the_good_ones(self):
         """A row mixing a refused path with a real one must still reclaim the

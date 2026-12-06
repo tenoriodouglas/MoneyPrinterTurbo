@@ -521,13 +521,18 @@ class GrowthBot:
             )
         finally:
             done.set()
-            with self._lock:
-                self._job = None
+            # Recorded BEFORE the queue is freed, which is the order that
+            # makes "no job running" mean "this batch is fully accounted
+            # for". The other way round, the next tick could claim a slot
+            # while this batch's failure had not been counted yet, and a test
+            # that waits for the queue to clear raced the state file write.
             # In the finally, not on the happy path: a batch that crashed
             # produced zero videos and has to count as a failure, or the
             # auto-pause never fires on the one failure mode that matters —
             # a broken key that burns two slots a day in silence.
             self._record_scheduled(job, succeeded)
+            with self._lock:
+                self._job = None
 
     def _report(self, job: RenderJob, result: Any) -> int:
         """Summarise the batch, deliver its files, and return how many came

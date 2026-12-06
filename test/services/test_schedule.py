@@ -186,16 +186,12 @@ class TestTheRotation(ScheduleCase):
             self.assertEqual(schedule.claim().niche_id, promised)
             self.clock.advance(DEFAULT_INTERVAL)
 
-    # -- KNOWN DEFECT in growth/schedule.py -------------------------------
-    # The two tests below fail against HORROR_ROTATION as it is shipped:
-    #   ("ghost-stories-pt", "folk-horror-pt", "ghost-stories", "folk-horror")
-    # which is pt, pt, en, en. Its own comment says the order exists so that
-    # "each channel gets one video a day rather than two on one day and none
-    # the next" - and this order produces exactly the pattern it warns about.
-    # Interleaving the languages, e.g.
-    #   ("ghost-stories-pt", "ghost-stories", "folk-horror-pt", "folk-horror")
-    # satisfies both tests and keeps every other property above intact.
-    # The tests state the intended behaviour and are left failing on purpose.
+    # The two tests below were written against a rotation that shipped as
+    # pt, pt, en, en -- which posted twice to one channel on Monday and
+    # nothing to it on Tuesday, the exact pattern HORROR_ROTATION's own
+    # comment exists to prevent. They were red; the order was interleaved and
+    # they are green. They assert the PROPERTY rather than the tuple, so a
+    # future reorder that reintroduces it fails here rather than shipping.
 
     def test_the_rotation_never_puts_two_packs_of_one_language_side_by_side(self):
         """The editorial point of the ORDER, not the contents. Two Portuguese
@@ -225,8 +221,6 @@ class TestTheRotation(ScheduleCase):
                     ["en", "pt"],
                     f"{pair} feeds one channel twice and the other not at all",
                 )
-
-    # -- end of known defect ----------------------------------------------
 
     def test_a_pack_that_is_not_on_this_machine_is_skipped(self):
         """A box that has not pulled yet is missing a pack file. Skipping it
@@ -656,14 +650,11 @@ class TestTheChatLine(ScheduleCase):
         self.assertTrue(message)
         self._assert_html_safe(message)
 
-    # -- POSSIBLE DEFECT in growth/schedule.py -----------------------------
-    # describe() interpolates paused_reason straight into HTML markup. Every
-    # reason the module writes itself is safe, but disable(reason=...) is
-    # public and takes free text, so a reason relayed from a chat command or
-    # from an error string can carry `<` or `&` - and then Telegram drops the
-    # whole /auto reply. If this test fails, escaping the reason (and the pack
-    # id) with html.escape in describe() is the fix; the test states the
-    # intended behaviour and is left as it is.
+    # This was red: describe() interpolated paused_reason straight into HTML.
+    # Every reason the module writes itself is safe, but disable(reason=...)
+    # is public and takes free text, so a reason relayed from a chat command
+    # or an error string could carry `<` or `&` and Telegram would drop the
+    # whole /auto reply. describe() escapes it now, and the pack id with it.
     def test_a_reason_with_html_characters_does_not_poison_the_message(self):
         """A reason is free text from a caller; markup in it must be shown,
         not emitted as markup, or the reply disappears entirely."""
@@ -678,7 +669,6 @@ class TestTheChatLine(ScheduleCase):
                 schedule.disable(reason)
                 self._assert_html_safe(schedule.describe())
 
-    # -- end of possible defect -------------------------------------------
 
     def _assert_html_safe(self, markup: str) -> None:
         body = _text_outside_tags(markup)

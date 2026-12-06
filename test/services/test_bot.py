@@ -1376,6 +1376,75 @@ class TestUnattendedProduction(unittest.TestCase):
         finally:
             bot._stop_scheduler.set()
 
+    def test_the_loop_actually_ticks(self):
+        """Every other test calls _scheduler_tick by hand, so the loop body
+        could be emptied and the whole feature stop with the suite green --
+        which is the failure this class's docstring is about."""
+        bot, _, _ = self._bot_with_schedule()
+        ticks = []
+        with patch.object(bot_module, "SCHEDULER_TICK", 0.01):
+            with patch.object(bot, "_scheduler_tick", side_effect=lambda: ticks.append(1)):
+                bot.start_scheduler()
+                deadline = time.monotonic() + 5
+                while not ticks and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                bot._stop_scheduler.set()
+        self.assertTrue(ticks, "the scheduler thread never called the tick")
+
+    def test_a_failed_manual_run_does_not_count_against_the_cadence(self):
+        """Otherwise three failed /run attempts pause an unattended schedule
+        the owner never touched."""
+        bot, _, _ = self._bot_with_schedule(
+            runner=lambda *a, **k: {"succeeded": 0, "total": 1, "records": []}
+        )
+        for _ in range(5):
+            bot.handle(_message("/run ghost-stories 1"))
+            self.assertTrue(_wait_idle(bot))
+        self.assertEqual(bot.schedule._state["failures"], 0)
+        self.assertTrue(bot.schedule.enabled)
+
+    def test_the_announcement_escapes_the_pack_name(self):
+        """It goes out with parse_mode=HTML, where one bare '<' makes Telegram
+        drop the message -- and a silent scheduler is the whole failure this
+        feature is meant not to have."""
+        bot, client, _ = self._bot_with_schedule()
+        job = bot_module.RenderJob(
+            niche_id="ghost<b>&stories", count=1, chat_id=OWNER, scheduled=True
+        )
+        text = bot._scheduled_announcement(job)
+        self.assertIn("&lt;b&gt;&amp;", text)
+        self.assertNotIn("<b>&s", text)
+
+    def test_the_unloadable_pack_notice_escapes_the_reason(self):
+        """The reason is an exception string, which carries whatever the
+        parser put in it."""
+        bot, client, _ = self._bot_with_schedule(
+            rotation=("bad-pack",), available=lambda: {"bad-pack"}
+        )
+        with patch.object(
+            bot_module, "load_niche", side_effect=NicheError("bad <tag> & more")
+        ):
+            bot._scheduler_tick()
+        text = client.texts_to(OWNER)
+        self.assertIn("&lt;tag&gt;", text)
+        self.assertNotIn("<tag>", text)
+
+    def test_a_slot_that_never_became_a_batch_still_counts_as_a_failure(self):
+        """A pack that will not load spends the slot and produces nothing.
+        Those are the slots a broken pack burns twice a day, and they used to
+        be invisible to the auto-pause."""
+        bot, client, _ = self._bot_with_schedule(
+            rotation=("bad-pack",), available=lambda: {"bad-pack"}
+        )
+        with patch.object(
+            bot_module, "load_niche", side_effect=NicheError("nope")
+        ):
+            for _ in range(3):
+                bot.schedule._state["last_run"] = 0.0
+                bot._scheduler_tick()
+        self.assertFalse(bot.schedule.enabled, "a burning pack never paused it")
+        self.assertIn("ausei", client.texts_to(OWNER))
+
     def test_a_successful_scheduled_batch_clears_the_failure_count(self):
         """The mirror of the auto-pause: three failures spread over a month
         must never pause a schedule that is working."""
@@ -1565,7 +1634,20 @@ class TestAutoCommand(unittest.TestCase):
         bot = self._bot()
         reply = bot._cmd_auto(OWNER, ["1"])
         self.assertEqual(bot.schedule.interval_hours, MIN_INTERVAL_HOURS)
+        # The asked-for value has to appear, not just the stored one. "4h"
+        # alone is already in describe(), so deleting the whole notice left
+        # this test green -- on the half it is named for.
+        self.assertIn("1h", reply)
         self.assertIn("4h", reply)
+
+    def test_the_pause_threshold_is_three(self):
+        """Every other test derives its expectation from the constant, so the
+        suite followed it wherever it went: raising it to four changed nothing
+        anywhere. The number is policy -- three batches is a day and a half of
+        an empty channel -- so it is pinned here."""
+        from growth.schedule import AUTO_PAUSE_FAILURES
+
+        self.assertEqual(AUTO_PAUSE_FAILURES, 3)
 
     def test_nonsense_gets_usage_rather_than_a_traceback(self):
         reply = self._bot()._cmd_auto(OWNER, ["banana"])
@@ -1724,6 +1806,49 @@ class TestAutomaticPrune(unittest.TestCase):
             with patch("subprocess.run", return_value=completed):
                 bot._run_prune(OWNER)
         self.assertIn("MB", bot.client.texts_to(OWNER))
+
+    def test_it_actually_runs_growth_prune_with_yes(self):
+        """The argv is the whole contract with the subprocess. Swapping it for
+        `growth doctor`, dropping --yes, losing cwd or losing the timeout were
+        each invisible: both other tests patch subprocess.run and assert only
+        on what the fake returned."""
+        bot = _bot()
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = list(command)
+            seen["kwargs"] = kwargs
+            return unittest.mock.Mock(returncode=0, stdout="", stderr="")
+
+        with patch("growth.cleanup.disk_report", return_value={}):
+            with patch("subprocess.run", side_effect=fake_run):
+                bot._run_prune(OWNER)
+
+        self.assertEqual(seen["command"][1:], ["-m", "growth", "prune", "--yes"])
+        self.assertEqual(seen["command"][0], sys.executable)
+        self.assertEqual(seen["kwargs"].get("cwd"), bot_module.REPO_ROOT)
+        self.assertEqual(seen["kwargs"].get("timeout"), bot_module.PRUNE_TIMEOUT)
+
+    def test_it_does_not_pass_include_foreign(self):
+        """storage/tasks is shared with the api and webui, which serve a task
+        directory as the only copy of its video. The unattended prune must
+        never be the thing that decides those are expendable."""
+        bot = _bot()
+        seen = []
+
+        def fake_run(command, **kwargs):
+            seen.extend(command)
+            return unittest.mock.Mock(returncode=0, stdout="", stderr="")
+
+        with patch("growth.cleanup.disk_report", return_value={}):
+            with patch("subprocess.run", side_effect=fake_run):
+                bot._run_prune(OWNER)
+        self.assertNotIn("--include-foreign", seen)
+
+    def test_the_daily_interval_is_a_day(self):
+        """Set to a minute, the suite stayed green and the box would walk every
+        task directory every minute."""
+        self.assertEqual(bot_module.PRUNE_EVERY_SECONDS, 24 * 3600)
 
     def test_a_prune_that_fails_does_not_raise(self):
         """It runs on a thread of its own, and the one thing worse than a full
