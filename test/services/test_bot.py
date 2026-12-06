@@ -1498,6 +1498,99 @@ class TestUnattendedProduction(unittest.TestCase):
         self.assertTrue(bot.schedule.enabled)
 
 
+class TestAPlainMessageAsksForAVideo(unittest.TestCase):
+    """Asking for a video should not need a command name. Typing what you
+    want is the interface anyone expects from a chat."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _bot(self):
+        started: list[tuple[str, str]] = []
+
+        def runner(niche_id, count, **_):
+            started.append(niche_id)
+            return {"succeeded": 1, "total": 1, "records": []}
+
+        bot = GrowthBot(FakeClient(), {OWNER}, runner=runner)
+        return bot, started
+
+    def _send(self, bot, text):
+        bot.handle(_message(text))
+        with bot._lock:
+            return bot._job
+
+    def test_a_subject_starts_a_video_about_it(self):
+        bot, _ = self._bot()
+        job = self._send(bot, "a lenda da Matinta Pereira")
+        self.assertIsNotNone(job, "a plain subject did not start anything")
+        self.assertEqual(job.theme, "a lenda da Matinta Pereira")
+        _wait_idle(bot)
+
+    def test_a_portuguese_subject_gets_the_portuguese_pack(self):
+        """The wrong language is only noticed twenty minutes later, when a
+        video meant for the Brazilian channel comes back in English."""
+        bot, _ = self._bot()
+        job = self._send(bot, "histórias de assombração em hospital antigo")
+        self.assertEqual(job.niche_id, bot_module.FREE_THEME_NICHE_PT)
+        _wait_idle(bot)
+
+    def test_an_english_subject_gets_the_english_pack(self):
+        bot, _ = self._bot()
+        job = self._send(bot, "the lighthouse keeper who never left")
+        self.assertEqual(job.niche_id, bot_module.FREE_THEME_NICHE)
+        _wait_idle(bot)
+
+    def test_a_pack_name_runs_that_pack(self):
+        bot, _ = self._bot()
+        job = self._send(bot, "ghost-stories")
+        self.assertEqual(job.niche_id, "ghost-stories")
+        self.assertEqual(job.theme, "", "a pack name became a free theme")
+        _wait_idle(bot)
+
+    def test_an_acknowledgement_does_not_spend_twenty_minutes(self):
+        """The whole risk of this feature: every plain message starting a
+        batch means "ok" or "valeu" costs a render and a slot of history."""
+        for text in ("ok", "valeu", "obrigado", "oi", "boa noite", "👍", "blz"):
+            with self.subTest(text):
+                bot, started = self._bot()
+                self.assertIsNone(self._send(bot, text), f"{text!r} started a render")
+                self.assertEqual(started, [])
+
+    def test_one_word_is_not_treated_as_a_subject(self):
+        """An acknowledgement far more often than a subject, and the cost of
+        guessing wrong is twenty minutes."""
+        bot, started = self._bot()
+        self.assertIsNone(self._send(bot, "terror"))
+        self.assertEqual(started, [])
+        self.assertIn("curto", bot.client.texts_to(OWNER))
+
+    def test_the_hint_escapes_what_was_typed(self):
+        """It echoes the message back, and it goes out as HTML."""
+        bot, _ = self._bot()
+        self._send(bot, "<b>")
+        self.assertIn("&lt;b&gt;", bot.client.texts_to(OWNER))
+
+    def test_an_unknown_command_still_says_so(self):
+        """A slash means a command was intended, so guessing a subject out of
+        it would be wrong."""
+        bot, started = self._bot()
+        self.assertIsNone(self._send(bot, "/naoexiste"))
+        self.assertEqual(started, [])
+        self.assertIn("comando", bot.client.texts_to(OWNER))
+
+    def test_a_stranger_cannot_ask_by_plain_message_either(self):
+        bot, started = self._bot()
+        bot.handle(_message("a lenda da Matinta", chat_id=STRANGER, sender_id=STRANGER))
+        self.assertEqual(started, [])
+
+    def test_the_help_text_says_a_plain_message_works(self):
+        """A feature nobody is told about does not exist."""
+        bot, _ = self._bot()
+        self.assertIn("escreve o assunto", bot._cmd_start(OWNER, []))
+
+
 class TestTheCaptionArrivesReadyToPaste(unittest.TestCase):
     """Posting is done by hand from a phone. The caption rides along as the
     video's Telegram caption, which is the wrong shape for that: a media

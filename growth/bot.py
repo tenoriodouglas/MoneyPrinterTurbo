@@ -156,6 +156,33 @@ PT_FLAGS = frozenset({"pt", "pt-br", "ptbr", "br", "portugues", "português"})
 MIN_THEME_CHARS = 3
 MAX_THEME_CHARS = 200
 
+# Messages that are a reply to the bot rather than a request for a video.
+# Matched whole, lowercased and stripped of trailing punctuation, so a
+# subject that merely contains one of these words is unaffected.
+_SMALL_TALK = frozenset({
+    "ok", "okay", "oka", "beleza", "blz", "valeu", "vlw", "obrigado",
+    "obrigada", "obg", "thanks", "thx", "oi", "ola", "olá", "eai", "e ai",
+    "e aí", "bom dia", "boa tarde", "boa noite", "tudo bem", "show",
+    "legal", "perfeito", "isso", "sim", "nao", "não", "no", "yes",
+    "top", "massa", "boa", "certo", "entendi", "ata", "ah", "hm", "hmm",
+    "👍", "👌", "🙏", "❤️", "😂", "🔥",
+})
+
+# Words and letters that appear in Portuguese and effectively never in an
+# English sentence of the same length. Used only to pick which free-theme
+# pack a plain message gets, where guessing wrong costs a twenty-minute
+# render narrated in the wrong language.
+_PT_MARKERS = frozenset({
+    "a", "o", "as", "os", "um", "uma", "de", "do", "da", "dos", "das", "em",
+    "no", "na", "nos", "nas", "que", "para", "pra", "por", "com", "sem",
+    "sobre", "e", "ou", "mas", "se", "quando", "onde", "como", "porque",
+    "história", "historia", "histórias", "historias", "lenda", "lendas",
+    "assombração", "assombracao", "causo", "causos", "medo", "noite",
+    "velho", "velha", "antigo", "antiga", "cidade", "casa", "estrada",
+    "faz", "fazer", "quero", "manda", "me",
+})
+_PT_LETTERS = frozenset("ãõáéíóúâêôàçÃÕÁÉÍÓÚÂÊÔÀÇ")
+
 
 def _as_bool(value: Any, default: bool = True) -> bool:
     """Read a config flag. TOML gives a real bool; a hand-typed "false" is a
@@ -178,6 +205,22 @@ def _root_bytes(report: Any, root: str) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     return max(int(value), 0)
+
+
+def _looks_portuguese(text: str) -> bool:
+    """Which free-theme pack a plain message should use.
+
+    Deliberately crude and biased toward Portuguese: the owner writes in it,
+    and the two errors are not symmetrical. A Portuguese subject narrated in
+    English is a wasted render on the wrong channel; an English subject
+    narrated in Portuguese is the same, but the owner can say so in the next
+    message, whereas he would have to notice the first one himself. Anyone
+    who wants certainty has /tema, where the language is explicit.
+    """
+    if any(letter in _PT_LETTERS for letter in text):
+        return True
+    words = [word.strip(".,!?;:\"'()").lower() for word in text.split()]
+    return any(word in _PT_MARKERS for word in words)
 
 
 def _record_files_are_gone(record: dict[str, Any]) -> bool:
@@ -1088,8 +1131,12 @@ class GrowthBot:
     def _cmd_start(self, chat_id: int, _: list[str]) -> str:
         return (
             "👋 <b>Oi! Eu faço os vídeos pra você.</b>\n\n"
+            "✍️ <b>Só escreve o assunto</b> e eu faço o vídeo. Sem comando:\n"
+            "   <i>a lenda da Matinta Pereira</i>\n"
+            "   <i>histórias de assombração em hospital antigo</i>\n"
+            "   Ou o nome de um pack: <i>ghost-stories</i>\n\n"
             "🎬 /run &lt;nicho&gt; [quantos] — começar um lote\n"
-            "🎯 /tema &lt;assunto&gt; — um vídeo sobre o tema que você quiser\n"
+            "🎯 /tema [pt] &lt;assunto&gt; — igual, mas escolhendo o idioma\n"
             "🌙 /auto [on|off|horas] — a produção automática\n"
             "📊 /status — o que estou fazendo agora\n"
             "🩺 /doctor [nicho] — conferir se está tudo configurado\n"
@@ -1097,8 +1144,8 @@ class GrowthBot:
             "🔍 /review — conferir os vídeos antes de postar\n"
             "📤 /last [n] — reenviar os vídeos mais recentes\n"
             "💾 /disk — quanto espaço os vídeos estão ocupando\n\n"
-            "Comece com <code>/run ufo-sightings</code> 🛸\n"
-            "Vou avisando o progresso por aqui e mando o vídeo quando ficar pronto 😉\n\n"
+            "Vou avisando o progresso por aqui, mando o vídeo quando ficar "
+            "pronto e a legenda logo depois, pronta pra colar 😉\n\n"
             "👻 Os vídeos de terror saem sozinhos, sem você pedir — veja em "
             "<code>/auto</code>."
         )
@@ -1315,6 +1362,62 @@ class GrowthBot:
                 f"parece abandonado.\nGuardei {stored:g}h.\n\n"
             )
         return notice + f"🗓 Pronto: 1 lote a cada {stored:g}h.\n\n" + schedule.describe()
+
+    def _cmd_plain(self, chat_id: int, text: str) -> str:
+        """Treat a message with no command as a request for a video.
+
+        Three readings, in this order:
+
+        1. the name of a pack -> render that pack, as /run would
+        2. something too short or conversational to be a subject -> a hint,
+           and NO render
+        3. anything else -> the subject of one video, as /tema would
+
+        Reading 2 is the one that earns its place. Every plain message
+        starting a batch means "ok", "valeu" or a stray emoji spends twenty
+        minutes of machine and a slot in the rotation's history. A subject is
+        several words; an acknowledgement is one.
+        """
+        cleaned = text.strip()
+        lowered = cleaned.lower().strip(" .!?,")
+
+        # A pack name. Matched against FILENAMES rather than by parsing all
+        # twenty packs: this runs on every message the owner types, and a
+        # full load costs a TOML parse each plus a line in the journal for
+        # every pack whose mood folder is empty. _cmd_run does the real load
+        # and reports properly if the pack is broken.
+        try:
+            from growth.schedule import _installed_packs
+
+            packs = _installed_packs()
+        except Exception:  # a broken niches dir must not eat the message
+            packs = set()
+        if lowered in packs:
+            return self._cmd_run(chat_id, [lowered])
+
+        if lowered in _SMALL_TALK:
+            return (
+                "🙂 Tô por aqui. Pra fazer um vídeo, escreve o assunto — por "
+                "exemplo <b>a lenda da Matinta Pereira</b>.\n"
+                "Ou manda /help pra ver tudo."
+            )
+        # One word is an acknowledgement far more often than a subject, and
+        # the cost of guessing wrong is twenty minutes.
+        if len(cleaned) < MIN_THEME_CHARS or len(cleaned.split()) < 2:
+            return (
+                f"🤔 <b>{html.escape(cleaned[:40])}</b> é curto pra virar vídeo.\n"
+                "Escreve o assunto em algumas palavras, tipo "
+                "<b>histórias de assombração em hospital antigo</b> 👻\n"
+                "🗂 Pra um pack inteiro: /niches"
+            )
+
+        # A subject. The language is read from the text rather than assumed,
+        # because the wrong one is only noticed twenty minutes later, when a
+        # video meant for the Brazilian channel comes back narrated in
+        # English.
+        pt = _looks_portuguese(cleaned)
+        args = (["pt"] if pt else []) + cleaned.split()
+        return self._cmd_tema(chat_id, args)
 
     def _cmd_status(self, _: int, __: list[str]) -> str:
         with self._lock:
@@ -1600,7 +1703,15 @@ class GrowthBot:
         command = parts[0].split("@", 1)[0].lower()
         handler_name = self.COMMANDS.get(command)
         if handler_name is None:
-            self._say(chat_id, "🤨 Não conheço esse comando. Tenta /help 🙂")
+            if text.startswith("/"):
+                self._say(chat_id, "🤨 Não conheço esse comando. Tenta /help 🙂")
+                return
+            # Plain text, no command. Asking for a video should not require
+            # remembering a command name: typing what you want is the whole
+            # interface anyone expects from a chat.
+            reply = self._cmd_plain(chat_id, text)
+            if reply:
+                self._say(chat_id, reply)
             return
         reply = getattr(self, handler_name)(chat_id, parts[1:])
         if reply:

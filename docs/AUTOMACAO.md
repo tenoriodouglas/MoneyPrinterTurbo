@@ -32,6 +32,31 @@ Onde entregar é aprendido: a primeira pessoa autorizada que fala com o bot tem
 o `chat_id` gravado no estado. Sem isso, um servidor em que o id nunca foi
 escrito no `config.toml` renderizaria sem ter para onde mandar.
 
+## Pedir um vídeo na hora
+
+Não precisa de comando: **escreva o assunto** e o vídeo começa.
+
+| Você manda | O que acontece |
+|---|---|
+| `a lenda da Matinta Pereira` | 1 vídeo sobre isso, em **português** |
+| `the lighthouse keeper who never left` | 1 vídeo, em **inglês** |
+| `ghost-stories` | 1 vídeo daquele pack, como `/run` |
+| `ok`, `valeu`, `👍`, `oi` | resposta curta, **nenhum render** |
+| `terror` | dica, **nenhum render** |
+
+O idioma é lido do texto, não suposto: acento ou palavra comum do português
+manda para o pack pt, o resto para o inglês. Se quiser mandar explicitamente,
+`/tema pt <assunto>` e `/tema <assunto>` continuam existindo.
+
+As duas últimas linhas da tabela são o cuidado que importa. Se qualquer
+mensagem virasse render, um `ok` custaria 20 minutos de máquina e um slot no
+histórico de assuntos. A regra é simples: **assunto tem mais de uma palavra**;
+confirmação tem uma.
+
+Um pedido na hora **não atrapalha a produção automática**: o bot faz um render
+de cada vez, e o lote agendado espera a vez — sai cerca de um minuto depois que
+o seu termina, sem se perder.
+
 ## Os comandos
 
 | Comando | O que faz |
