@@ -155,6 +155,49 @@ def _as_bool(value: Any, default: bool = True) -> bool:
     return str(value).strip().lower() not in _FALSE_WORDS
 
 
+def _root_bytes(report: Any, root: str) -> int:
+    """Bytes held under one storage root, from a disk report."""
+    if not isinstance(report, dict):
+        return 0
+    value = report.get(root)
+    # A bool is an int; a flag in the report is not a byte count.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return max(int(value), 0)
+
+
+def _record_files_are_gone(record: dict[str, Any]) -> bool:
+    """Whether every file a delivered row names has left the server.
+
+    The honest test of a delete, where the byte count is not: an empty file
+    and a file another hard link still holds both free nothing and are both
+    genuinely removed.
+    """
+    for entry in record.get("files") or []:
+        try:
+            if Path(str(entry)).exists():
+                return False
+        except (OSError, ValueError):
+            # Unreadable is not proof of removal, and this decides what the
+            # chat is told about the disk.
+            return False
+    return True
+
+
+def _succeeded_count(result: Any) -> int:
+    """How many videos a batch produced, read defensively.
+
+    This number decides whether the schedule counts a failure, so an
+    unreadable one reads as none rather than raising on the render thread.
+    """
+    if not isinstance(result, dict):
+        return 0
+    try:
+        return max(int(result.get("succeeded", 0)), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _mb(size: float) -> str:
     """Bytes as megabytes. Disk talk in bytes is unreadable on a phone."""
     return f"{size / 1024 / 1024:.1f}"
@@ -352,6 +395,8 @@ class GrowthBot:
         # persisting it risks a state file saying the disk was cleaned on a
         # machine that has since been rebuilt.
         self._last_prune = 0.0
+        # start_scheduler is idempotent; see there.
+        self._scheduler_started = False
         # The key that stops the deleting is worth saying once, with the first
         # delete. Repeating it on every batch would train him to skip the line.
         self._explained_deletion = False
@@ -453,7 +498,16 @@ class GrowthBot:
             result = self._runner(job.niche_id, job.count, on_line=watch)
             done.set()
             job.delivering = True
-            succeeded = self._report(job, result)
+            # Read here, before anything is delivered. How many videos the
+            # batch produced is a fact about the RENDER; taking it from the
+            # end of _report made it a fact about the delivery too, so a raise
+            # anywhere after the uploads --- an unreadable config.toml inside
+            # the purge was enough --- reported a batch that had just put a
+            # video on the phone as having produced none. Three of those and
+            # the schedule paused itself and told the owner no video came out,
+            # while three videos sat in the chat above the message.
+            succeeded = _succeeded_count(result)
+            self._report(job, result)
         except (PlanError, ProduceError, NicheError) as exc:
             self._say(
                 job.chat_id,
@@ -658,40 +712,47 @@ class GrowthBot:
         freed = 0
         removed = 0
         kept = 0
+        broke = 0
         for record in records:
             try:
-                gained = int(purge_delivered(record) or 0)
+                freed += int(purge_delivered(record) or 0)
             except Exception:  # one unreadable row must not strand the rest
                 logger.exception("could not purge a delivered record")
-                kept += 1
+                broke += 1
                 continue
-            # purge_delivered returns the bytes it freed, so zero means it
-            # found nothing to remove: a path outside the removable roots, or
-            # a file already gone. Counting the row anyway is how the chat
-            # ended up reporting "2 vídeo(s) … e liberei 0.0 MB".
-            if gained <= 0:
+            # Judged on whether the files are gone, not on the bytes returned.
+            # Bytes were the wrong question twice over: a zero-byte file, and a
+            # file whose content another link still holds, both free nothing and
+            # both really were deleted --- so the chat told the owner it could
+            # not delete anything and sent him to inspect a disk that was
+            # already clean.
+            if _record_files_are_gone(record):
+                removed += 1
+            else:
                 kept += 1
-                continue
-            freed += gained
-            removed += 1
         if not removed:
             # Claiming a delete that did not happen is worse than saying
             # nothing: the disk keeps filling while the chat says it is not.
+            detail = f"{kept} ainda no disco" if kept else ""
+            if broke:
+                detail = f"{detail}, {broke} deram erro" if detail else f"{broke} deram erro"
             self._say(
                 chat_id,
-                f"⚠️ Entreguei tudo, mas não consegui apagar nada do servidor "
-                f"({kept} registro(s) sem nada pra apagar).\n"
-                "Veja o espaço com /disk.",
+                "⚠️ Entreguei tudo, mas não consegui apagar nada do servidor"
+                + (f" ({detail})" if detail else "")
+                + ".\nVeja o espaço com /disk.",
             )
             return
-        self._say(chat_id, self._freed_message(freed, removed, kept))
+        self._say(chat_id, self._freed_message(freed, removed, kept + broke))
 
     def _freed_message(self, freed: int, count: int, kept: int = 0) -> str:
         """Account for the delete. Silence here is indistinguishable from a
         bug the day he goes looking for a file and finds the folder empty."""
+        # "0.0 MB" after a real delete reads as a bug. Under a tenth of a
+        # megabyte is said in words instead of rounded away to a flat zero.
+        size = f"liberei {_mb(freed)} MB" if freed >= 100_000 else "liberei pouca coisa"
         text = (
-            f"🧹 Apaguei do servidor {count} vídeo(s) já entregue(s) aqui "
-            f"e liberei {_mb(freed)} MB."
+            f"🧹 Apaguei do servidor {count} vídeo(s) já entregue(s) aqui e {size}."
         )
         if kept:
             # Said out loud, because the disk still holds these: a report that
@@ -729,6 +790,15 @@ class GrowthBot:
         """
         if self.schedule is None:
             return self._stop_scheduler
+        # Idempotent. A second call used to start a second loop over the same
+        # stop event, which triples the tick rate and lets two ticks race the
+        # prune check. run() calls it once today; nothing in the signature
+        # said it had to.
+        with self._lock:
+            if self._scheduler_started:
+                logger.warning("the scheduler is already running; ignoring")
+                return self._stop_scheduler
+            self._scheduler_started = True
         threading.Thread(target=self._scheduler_loop, daemon=True).start()
         return self._stop_scheduler
 
@@ -767,14 +837,16 @@ class GrowthBot:
         thing worse than a full disk is a full disk plus a dead scheduler.
         """
         try:
-            from growth.cleanup import disk_report
+            from growth.cleanup import TASKS_DIR, disk_report
 
-            before = sum(
-                value
-                for key, value in (disk_report() or {}).items()
-                if key != "total" and isinstance(value, (int, float))
-                and not isinstance(value, bool)
-            )
+            # Only the root prune touches. Summing both roots attributed
+            # anything else that freed space in the window to the prune -- a
+            # delivery purge removing a 300 MB video mid-run was reported as
+            # "a faxina liberou 310 MB" -- and a render filing a large cut
+            # into out/ between the two measurements hid a real 2 GB reclaim
+            # behind max(..., 0) and said nothing at all.
+            root = str(TASKS_DIR)
+            before = _root_bytes(disk_report(), root)
             completed = subprocess.run(
                 [sys.executable, "-m", "growth", "prune", "--yes"],
                 cwd=REPO_ROOT,
@@ -787,12 +859,7 @@ class GrowthBot:
                     f"automatic prune exited {completed.returncode}: "
                     f"{(completed.stderr or '').strip()[:300]}"
                 )
-            after = sum(
-                value
-                for key, value in (disk_report() or {}).items()
-                if key != "total" and isinstance(value, (int, float))
-                and not isinstance(value, bool)
-            )
+            after = _root_bytes(disk_report(), root)
         except subprocess.TimeoutExpired:
             logger.warning("automatic prune timed out; it will run again tomorrow")
             return
@@ -831,16 +898,26 @@ class GrowthBot:
         # the point: prune walks every task directory, and competing for the
         # disk with a render that is writing scenes would slow both.
         if self._prune_is_due():
+            # Checked and marked inside the same lock. Read outside it, two
+            # threads could both pass the check before either wrote, and both
+            # launch `growth prune --yes`: the deletes are idempotent, but
+            # each measures the disk around the other and reports the other's
+            # work as its own.
             with self._lock:
-                busy = self._job is not None
-            if not busy:
-                self._last_prune = time.monotonic()
+                launch = self._job is None and self._prune_is_due()
+                if launch:
+                    self._last_prune = time.monotonic()
+            if launch:
                 threading.Thread(
                     target=self._run_prune, args=(chat_id,), daemon=True
                 ).start()
-                # The slot waits one tick. It is claimed off the clock, so a
-                # minute costs nothing, and this keeps the two off the disk at
-                # the same moment.
+                # This tick does not also claim a slot; the next one, a minute
+                # later, will, and the prune may still be walking then. That
+                # is deliberate rather than airtight: prune re-measures each
+                # directory immediately before deleting it and has an idle
+                # floor no --older-than can lower, so a render that starts
+                # mid-prune is safe --- they just share the disk for a while.
+                # The slot is claimed off the clock, so the minute is free.
                 return
 
         unloadable = ""
@@ -860,8 +937,18 @@ class GrowthBot:
                 return
             try:
                 niche = load_niche(slot.niche_id)
-            except NicheError:
-                unloadable = slot.niche_id
+                # Inside the same guard as load_niche. Anything that raises
+                # between the claim and the job --- a pack whose target_seconds
+                # is infinite makes load_niche raise OverflowError, not
+                # NicheError --- used to escape the tick entirely: the slot was
+                # already spent, nothing reached the chat, and record() was
+                # never called, so the auto-pause that exists for a
+                # configuration producing nothing could not fire. A systemic
+                # cause produced nothing, twice a day, for as long as it took
+                # someone to look.
+                tracker = ProgressTracker(scenes_total=scene_count(niche))
+            except Exception as exc:
+                unloadable = f"{slot.niche_id}: {exc}"
             else:
                 # Wired exactly as /run does it: plan decides how many scenes,
                 # so the chat's denominator is the number really drawn.
@@ -869,7 +956,7 @@ class GrowthBot:
                     niche_id=niche.id,
                     count=slot.count,
                     chat_id=chat_id,
-                    tracker=ProgressTracker(scenes_total=scene_count(niche)),
+                    tracker=tracker,
                     scheduled=True,
                 )
                 self._job = job
@@ -877,14 +964,18 @@ class GrowthBot:
         if unloadable:
             # The slot is spent rather than retried: a pack that will not load
             # would otherwise hold the rotation on itself at every tick.
-            logger.warning(f"scheduled slot skipped: {unloadable} will not load")
+            logger.warning(f"scheduled slot skipped: {unloadable}")
             self._say(
                 chat_id,
-                f"🧩 Ia fazer um vídeo de <code>{html.escape(unloadable)}</code> "
-                "agora, mas não consegui ler esse pack — sigo pro próximo da "
-                "fila na próxima vez.\n"
+                f"🧩 Ia fazer um vídeo agora, mas não consegui ler o pack:\n"
+                f"<code>{html.escape(unloadable)}</code>\n"
+                "Sigo pro próximo da fila na próxima vez.\n"
                 "🩺 <code>/doctor</code> mostra o que está faltando.",
             )
+            # A spent slot that produced nothing is a failed batch, and it has
+            # to count: these are the slots a broken pack burns twice a day,
+            # and without this the auto-pause never sees them.
+            self._record_scheduled(None, 0, schedule=schedule, chat_id=chat_id)
             return
         if job is None:  # unreachable, and cheaper than trusting that
             return
@@ -914,21 +1005,36 @@ class GrowthBot:
             "⏸ Se preferir que eu pare, <code>/auto off</code>."
         )
 
-    def _record_scheduled(self, job: RenderJob, succeeded: int) -> None:
+    def _record_scheduled(
+        self,
+        job: RenderJob | None,
+        succeeded: int,
+        schedule: Any = None,
+        chat_id: int = 0,
+    ) -> None:
         """Tell the schedule how an unattended batch ended.
+
+        `job` is None for a slot that was claimed but never became a batch --
+        a pack that would not load. That still spent the slot and produced no
+        video, so it counts; leaving it out is how a broken pack burned two
+        slots a day without ever tripping the auto-pause.
 
         Nothing here may raise: it runs in the render thread's finally, where
         an exception has no handler left above it.
         """
-        if not job.scheduled or self.schedule is None:
+        if job is not None and not job.scheduled:
             return
+        schedule = schedule or self.schedule
+        if schedule is None:
+            return
+        target = chat_id or (job.chat_id if job else 0)
         try:
-            notice = self.schedule.record(succeeded)
+            notice = schedule.record(succeeded)
         except Exception:
             logger.exception("could not record how the scheduled batch ended")
             return
-        if notice:
-            self._say(job.chat_id, notice)
+        if notice and target:
+            self._say(target, notice)
 
     # -- commands ----------------------------------------------------------
 
@@ -1204,10 +1310,15 @@ class GrowthBot:
             # quiet lie that gets believed: the reader would take a pass as
             # current proof of a file nobody can check any more.
             age = ""
-            if not item.path.is_file():
+            # Keyed on there being a stored verdict, not merely on the file
+            # being gone: review_record also returns rows for a file that
+            # vanished and was never measured, and marking those "guardado"
+            # contradicted the "the file is missing" line printed under them.
+            # Escaped because reviewed_at comes from a ledger row, and one
+            # stray "<" makes Telegram drop the whole /review reply.
+            if not item.path.is_file() and item.reviewed_at:
                 stored += 1
-                when = (item.reviewed_at or "")[:10]
-                age = f" · 🗄 medido {when}" if when else " · 🗄 guardado"
+                age = f" · 🗄 medido {html.escape(item.reviewed_at[:10])}"
             lines.append(
                 f"{mark} {html.escape(item.subject[:48])} — "
                 f"{item.duration:.0f}s, {item.words} palavras{age}"
@@ -1293,7 +1404,20 @@ class GrowthBot:
         # The setting, not the decision: "cannot read the file" also means no
         # deleting, but blaming it on a config line nobody managed to read
         # would send him looking for something that is not there.
-        setting = self._deletion_setting()
+        #
+        # Guarded, because this reads config.toml and /disk is the command the
+        # owner reaches for when something is already wrong. An exception here
+        # was swallowed by the poll loop and the chat got nothing at all --
+        # a silent /disk on the one day it mattered.
+        try:
+            setting = self._deletion_setting()
+        except Exception as exc:
+            logger.exception("could not read the deletion setting")
+            lines.append(
+                f"⚠️ Não consegui ler o config.toml ({html.escape(type(exc).__name__)}), "
+                "então por enquanto não apago nada."
+            )
+            return "\n".join(lines)
         if setting is None:
             lines.append(
                 "⚠️ Não consegui ler o config.toml, então por enquanto não "

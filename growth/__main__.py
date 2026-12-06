@@ -283,7 +283,9 @@ def _short_path(path: Path | str) -> str:
 
 
 def _mb(size: float) -> str:
-    return f"{size / 1_000_000:.1f} MB"
+    # 1024-based, like growth/bot.py and like du: the same byte count used to
+    # print as 165.2 MB here and 157.5 MB in the chat.
+    return f"{size / 1024 / 1024:.1f} MB"
 
 
 def _duration(hours: float) -> str:

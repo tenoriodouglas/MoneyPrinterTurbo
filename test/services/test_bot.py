@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -23,9 +24,10 @@ STRANGER = 222
 class FakeClient:
     """Records what would have been sent, instead of calling Telegram."""
 
-    def __init__(self, updates=None):
+    def __init__(self, updates=None, upload_succeeds=True):
         self.messages: list[tuple[int, str]] = []
         self.videos: list[tuple[int, Path, str]] = []
+        self.upload_succeeds = upload_succeeds
         self._updates = list(updates or [])
 
     def send_message(self, chat_id, text):
@@ -33,6 +35,11 @@ class FakeClient:
 
     def send_video(self, chat_id, path, caption=""):
         self.videos.append((chat_id, path, caption))
+        # True, like the real client: it returned None, so _send_video's
+        # bool(...) was always False, `delivered` was always empty, and every
+        # test in this file reached _purge_delivered not at all. The whole
+        # delete-after-delivery decision was dead code under the suite.
+        return self.upload_succeeds
 
     def get_updates(self, offset):
         if not self._updates:
@@ -1348,7 +1355,173 @@ class TestUnattendedProduction(unittest.TestCase):
         bot = _bot()
         self.assertIsNone(bot.schedule)
         bot._scheduler_tick()
-        self.assertFalse(bot.start_scheduler().is_set())
+        # Asserted on the thread count, not on the returned event. A fresh
+        # Event is never set, so `assertFalse(...is_set())` passed whether or
+        # not a thread was started -- and it was the only coverage
+        # start_scheduler had.
+        before = threading.active_count()
+        bot.start_scheduler()
+        self.assertEqual(threading.active_count(), before)
+
+    def test_starting_the_scheduler_twice_does_not_run_two_loops(self):
+        """Two loops over one stop event triple the tick rate and race each
+        other for the prune."""
+        bot, _, _ = self._bot_with_schedule()
+        try:
+            before = threading.active_count()
+            bot.start_scheduler()
+            bot.start_scheduler()
+            bot.start_scheduler()
+            self.assertEqual(threading.active_count(), before + 1)
+        finally:
+            bot._stop_scheduler.set()
+
+    def test_a_successful_scheduled_batch_clears_the_failure_count(self):
+        """The mirror of the auto-pause: three failures spread over a month
+        must never pause a schedule that is working."""
+        bot, _, _ = self._bot_with_schedule()
+        bot.schedule._state["failures"] = 2
+        bot._scheduler_tick()
+        self.assertTrue(_wait_idle(bot))
+        self.assertEqual(bot.schedule._state["failures"], 0)
+        self.assertTrue(bot.schedule.enabled)
+
+    def test_a_batch_that_delivered_is_not_counted_as_a_failure(self):
+        """The one that cost three real videos: the success count used to be
+        read at the END of _report, after the uploads and the purge, so
+        anything that raised in there -- an unreadable config.toml was enough
+        -- reported a batch that had just put a video on the phone as having
+        produced none. Three of those paused the schedule and told the owner
+        no video came out, with the videos sitting in the chat above it.
+        """
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        video = folder / "final-1.mp4"
+        video.write_bytes(b"v" * 2048)
+
+        def runner(niche_id, count, **_):
+            return {
+                "succeeded": 1,
+                "total": 1,
+                "records": [
+                    {
+                        "status": "succeeded",
+                        "files": [str(video)],
+                        "caption": "c",
+                        "task_id": "",
+                    }
+                ],
+            }
+
+        bot, client, _ = self._bot_with_schedule(runner=runner)
+        with patch.object(
+            bot, "_purge_delivered", side_effect=UnicodeDecodeError(
+                "utf-8", b"\xe7", 0, 1, "invalid"
+            )
+        ):
+            bot._scheduler_tick()
+            self.assertTrue(_wait_idle(bot))
+
+        self.assertEqual(len(client.videos), 1, "the video never went out")
+        self.assertEqual(
+            bot.schedule._state["failures"], 0, "a delivered batch counted as a failure"
+        )
+        self.assertTrue(bot.schedule.enabled)
+
+
+class TestDeletingAfterDelivery(unittest.TestCase):
+    """What the chat is told about the disk. Every test here was unreachable
+    until FakeClient.send_video started returning True."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    def _record(self, name="final-1.mp4", size=4096):
+        path = self.folder / name
+        path.write_bytes(b"v" * size)
+        return {
+            "status": "succeeded",
+            "files": [str(path)],
+            "caption": "c",
+            "task_id": "",
+        }, path
+
+    def _deliver(self, record, purge, upload_succeeds=True):
+        client = FakeClient(upload_succeeds=upload_succeeds)
+        bot = GrowthBot(
+            client,
+            {OWNER},
+            runner=lambda *a, **k: {"succeeded": 1, "total": 1, "records": [record]},
+        )
+        job = bot_module.RenderJob(niche_id="ghost-stories", count=1, chat_id=OWNER)
+        with patch.object(bot, "_deletion_enabled", return_value=True):
+            with patch("growth.cleanup.purge_delivered", side_effect=purge):
+                bot._report(job, {"succeeded": 1, "total": 1, "records": [record]})
+        return bot, client
+
+    def test_a_file_that_is_gone_is_reported_as_deleted(self):
+        record, path = self._record()
+
+        def purge(row):
+            path.unlink()
+            return 4096
+
+        _, client = self._deliver(record, purge)
+        self.assertIn("Apaguei do servidor 1", client.texts_to(OWNER))
+
+    def test_an_empty_file_that_was_deleted_is_not_reported_as_kept(self):
+        """A zero-byte file frees no bytes and really was removed. Judging on
+        the byte count sent the owner to inspect an already-clean disk."""
+        record, path = self._record(size=0)
+
+        def purge(row):
+            path.unlink()
+            return 0
+
+        _, client = self._deliver(record, purge)
+        text = client.texts_to(OWNER)
+        self.assertIn("Apaguei do servidor 1", text)
+        self.assertNotIn("não consegui apagar nada", text)
+
+    def test_a_file_still_on_disk_is_never_reported_as_deleted(self):
+        """The message this replaced: '1 vídeo(s) … e liberei 0.0 MB' with the
+        file still there."""
+        record, path = self._record()
+        _, client = self._deliver(record, lambda row: 0)
+        text = client.texts_to(OWNER)
+        self.assertTrue(path.is_file())
+        self.assertIn("não consegui apagar nada", text)
+        self.assertNotIn("Apaguei do servidor", text)
+
+    def test_a_real_delete_under_a_tenth_of_a_megabyte_is_not_called_zero(self):
+        record, path = self._record(size=2048)
+
+        def purge(row):
+            path.unlink()
+            return 2048
+
+        _, client = self._deliver(record, purge)
+        self.assertNotIn("0.0 MB", client.texts_to(OWNER))
+
+    def test_an_upload_that_failed_deletes_nothing(self):
+        """A failed send leaves the server holding the only copy."""
+        record, path = self._record()
+        calls = []
+        _, client = self._deliver(
+            record, lambda row: calls.append(row) or 0, upload_succeeds=False
+        )
+        self.assertEqual(calls, [], "it purged a video the chat never received")
+        self.assertTrue(path.is_file())
+
+    def test_a_purge_that_raises_is_reported_rather_than_swallowed(self):
+        record, path = self._record()
+
+        def purge(row):
+            raise OSError("read-only filesystem")
+
+        _, client = self._deliver(record, purge)
+        self.assertIn("não consegui apagar nada", client.texts_to(OWNER))
 
 
 class TestAutoCommand(unittest.TestCase):
@@ -1475,22 +1648,78 @@ class TestAutomaticPrune(unittest.TestCase):
             bot._scheduler_tick()
         self.assertEqual(started, [])
 
+    def _drive_prune(self, bot, before, after, returncode=0):
+        """Run _run_prune with the disk appearing to shrink by before-after.
+
+        The report is keyed on the REAL tasks root, which is what the code
+        reads. Keyed on an invented name the arithmetic silently saw zero on
+        both sides, so these tests passed while measuring nothing.
+        """
+        from growth.cleanup import TASKS_DIR
+
+        root = str(TASKS_DIR)
+        other = str(bot_module.REPO_ROOT / "storage" / "growth" / "out")
+        sizes = iter(
+            [
+                {root: before, other: 10_000, "total": before + 10_000},
+                {root: after, other: 10_000, "total": after + 10_000},
+            ]
+        )
+        completed = unittest.mock.Mock(returncode=returncode, stdout="", stderr="")
+        with patch("growth.cleanup.disk_report", side_effect=lambda: next(sizes)):
+            with patch("subprocess.run", return_value=completed):
+                bot._run_prune(OWNER)
+
     def test_a_small_reclaim_is_not_announced(self):
         """A line in the chat every day reporting nothing is how an operator
         learns to skim past the ones that matter."""
         bot = _bot()
-        completed = unittest.mock.Mock(returncode=0, stdout="", stderr="")
-        sizes = iter([{"a": 1000, "total": 1000}, {"a": 0, "total": 0}])
-        with patch("growth.cleanup.disk_report", side_effect=lambda: next(sizes)):
-            with patch("subprocess.run", return_value=completed):
-                bot._run_prune(OWNER)
+        self._drive_prune(bot, 1000, 0)
         self.assertEqual(bot.client.messages, [])
 
     def test_a_large_reclaim_is_announced(self):
         bot = _bot()
-        big = bot_module.PRUNE_REPORT_BYTES * 2
+        self._drive_prune(bot, bot_module.PRUNE_REPORT_BYTES * 2, 0)
+        self.assertIn("MB", bot.client.texts_to(OWNER))
+
+    def test_space_freed_in_another_root_is_not_claimed_as_its_own(self):
+        """prune only ever walks storage/tasks. A delivery purge removing a
+        large video from storage/growth/out in the same window was reported to
+        the owner as the cleanup's own work."""
+        bot = _bot()
+        from growth.cleanup import TASKS_DIR
+
+        root = str(TASKS_DIR)
+        other = str(bot_module.REPO_ROOT / "storage" / "growth" / "out")
+        huge = bot_module.PRUNE_REPORT_BYTES * 6
+        sizes = iter(
+            [
+                {root: 1000, other: huge, "total": 1000 + huge},
+                {root: 1000, other: 0, "total": 1000},
+            ]
+        )
         completed = unittest.mock.Mock(returncode=0, stdout="", stderr="")
-        sizes = iter([{"a": big, "total": big}, {"a": 0, "total": 0}])
+        with patch("growth.cleanup.disk_report", side_effect=lambda: next(sizes)):
+            with patch("subprocess.run", return_value=completed):
+                bot._run_prune(OWNER)
+        self.assertEqual(bot.client.messages, [], "it claimed another root's delete")
+
+    def test_a_real_reclaim_is_still_reported_when_another_root_grows(self):
+        """The mirror image: a render filing a large cut into out/ between the
+        two measurements used to hide a real reclaim behind max(..., 0)."""
+        bot = _bot()
+        from growth.cleanup import TASKS_DIR
+
+        root = str(TASKS_DIR)
+        other = str(bot_module.REPO_ROOT / "storage" / "growth" / "out")
+        big = bot_module.PRUNE_REPORT_BYTES * 4
+        sizes = iter(
+            [
+                {root: big, other: 0, "total": big},
+                {root: 0, other: big * 2, "total": big * 2},
+            ]
+        )
+        completed = unittest.mock.Mock(returncode=0, stdout="", stderr="")
         with patch("growth.cleanup.disk_report", side_effect=lambda: next(sizes)):
             with patch("subprocess.run", return_value=completed):
                 bot._run_prune(OWNER)
