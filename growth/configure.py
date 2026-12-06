@@ -330,6 +330,18 @@ def build_updates(
         raise ConfigError("--publish-user needs --publish-key")
     if publish_platforms and not publish_key:
         raise ConfigError("--publish-platforms needs --publish-key")
+    if publish_key and not publish_user:
+        # Required, not optional. UploadPostService.is_configured() tests
+        # api_key AND username AND enabled, so a key with no profile name
+        # posts nothing and says only "not configured" in a log -- while
+        # everything the owner can see reports that publishing is on. The
+        # profile is created on upload-post.com and its name cannot be
+        # guessed, so it has to be asked for.
+        raise ConfigError(
+            "--publish-key needs --publish-user: the profile name you created "
+            "at app.upload-post.com/manage-users. Without it the engine "
+            "silently posts nothing."
+        )
     if publish_key:
         updates["upload_post_api_key"] = clean_key(publish_key, "upload-post")
         # Both flags together, because either alone does nothing: the engine

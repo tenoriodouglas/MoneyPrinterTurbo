@@ -625,6 +625,10 @@ def _check_publishing() -> Check:
     """
     app_config = load_app_config() or {}
     key = str(app_config.get("upload_post_api_key", "") or "").strip()
+    # Checked because is_configured() checks it. Left out, this reported
+    # publishing as on while the engine skipped every video for want of a
+    # profile name, which is the exact shape of lie this file exists to stop.
+    user = str(app_config.get("upload_post_username", "") or "").strip()
     enabled = as_bool(app_config.get("upload_post_enabled"), default=False)
     auto = as_bool(app_config.get("upload_post_auto_upload"), default=False)
     platforms = app_config.get("upload_post_platforms") or []
@@ -636,7 +640,13 @@ def _check_publishing() -> Check:
         return Check(
             "publishing", WARN,
             "off: videos arrive in the chat and you post them by hand",
-            "python -m growth config --publish-key <key-from-upload-post.com>",
+            "python -m growth config --publish-key <key> --publish-user <profile>",
+        )
+    if not user:
+        return Check(
+            "publishing", WARN,
+            "a key is set but no upload-post profile, so every post is skipped",
+            "python -m growth config --publish-key <same-key> --publish-user <profile>",
         )
     # Both flags matter: the engine checks is_configured() AND auto_upload
     # before it posts, so one without the other is a key that does nothing.

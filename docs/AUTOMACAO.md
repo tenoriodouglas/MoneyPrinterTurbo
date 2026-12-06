@@ -325,36 +325,57 @@ não reclama dessa.
 
 ### 2. Publicar sozinho: o único passo que depende de você
 
-O motor **já cross-posta** um render terminado (`app/services/task.py`), e é um
-comando para ligar:
+O motor **já cross-posta** um render terminado (`app/services/task.py`). O que
+falta é a autorização das suas contas, e ela custa dinheiro — número conferido
+em upload-post.com em 6/12/2026, não suposto.
+
+**Onde pegar a chave** (4 passos, uma vez):
+
+1. Crie a conta em [upload-post.com](https://upload-post.com/).
+2. Em [app.upload-post.com/manage-users](https://app.upload-post.com/manage-users),
+   crie um **perfil** e anote o nome que você deu. Um perfil = uma conta
+   conectada em cada rede. Esse nome **não pode ser mudado depois**.
+3. Nesse mesmo perfil, conecte TikTok e YouTube por OAuth.
+4. Em [app.upload-post.com/api-keys](https://app.upload-post.com/api-keys),
+   clique em **Generate New API Key** e copie.
+
+**Onde colocar**, no servidor onde o bot roda, dentro do repositório:
 
 ```bash
+cd ~/MoneyPrinterTurbo
 .venv/bin/python -m growth config \
-  --publish-key '<chave-do-upload-post.com>' \
+  --publish-key '<a-chave>' \
+  --publish-user '<o-nome-do-perfil>' \
   --publish-platform tiktok --publish-platform youtube
+.venv/bin/python -m growth doctor      # deve dizer publishing: on
 ```
 
-Daí em diante nada mais passa pela sua mão: o lote sai no horário, renderiza,
-chega no Telegram e sobe nas plataformas.
+O `--publish-user` **não é opcional**: `UploadPostService.is_configured()`
+testa chave **e** perfil, então uma chave sem perfil não posta nada e só diz
+"not configured" num log. O comando recusa sem ele, e o `doctor` confere os
+dois.
+
+Não precisa reiniciar o bot: o render roda em subprocesso e relê o config.
+
+**O que custa.** O plano gratuito dá **10 uploads/mês, 2 perfis, e não inclui
+TikTok**. A cadência padrão faz ~60 vídeos/mês, então o grátis não serve: é o
+**Basic, US$ 24/mês** (ou US$ 16/mês no anual) para uploads ilimitados e
+TikTok. Se não quiser pagar, deixe a publicação desligada — o vídeo chega no
+Telegram e você posta.
 
 **Por que essa chave não dá para eu criar.** Ela autoriza acesso às *suas*
-contas de TikTok, Instagram e YouTube — você conecta cada uma em
-upload-post.com uma vez. Isso é autorização, não configuração, e nenhum código
-pode conceder no seu lugar. É o único passo que sobrou, e é irredutível.
+contas. Isso é autorização, não configuração, e nenhum código concede no seu
+lugar. É o único passo que sobrou e é irredutível.
 
-O `doctor` mostra o estado disso e exatamente o que falta:
+**O custo editorial, dito uma vez.** A seção 3 do `docs/MONETIZACAO.md`
+registra que a detecção de conteúdo produzido em massa é em nível de **canal**,
+e que alguém ter opinião sobre cada vídeo antes de subir é o que separa um canal
+que sobrevive. Ligar isso troca essa revisão por independência total. O
+`/review` continua existindo se você quiser olhar depois.
 
-```
-[ warn ] publishing   off: videos arrive in the chat and you post them by hand
-             -> python -m growth config --publish-key <key-from-upload-post.com>
-```
-
-**O custo, dito uma vez.** A seção 3 do `docs/MONETIZACAO.md` registra que a
-detecção de conteúdo produzido em massa é em nível de **canal**, e que o que
-separa um canal que sobrevive de um que cai é alguém ter opinião sobre cada
-vídeo antes de subir. Ligar a publicação automática troca essa revisão por
-independência total. A escolha é sua; o `/review` continua existindo se você
-quiser olhar depois.
+Limites das plataformas que importam aqui: o TikTok aceita **15 posts/dia** por
+conta (a cadência usa 1), e o YouTube exige título — o motor manda, com
+fallback.
 
 ### 3. Lote agendado durante um `/run` espera, não enfileira
 
