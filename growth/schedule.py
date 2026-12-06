@@ -76,8 +76,32 @@ STATE_PATH = STORAGE_DIR / "schedule.json"
 # Twelve hours apart, so the two slots land in different halves of the day and
 # a machine that was off for one of them still makes the other.
 DEFAULT_INTERVAL_HOURS = 12.0
-# Below four hours renders overlap; above a week the channel reads as dormant.
-MIN_INTERVAL_HOURS = 4.0
+# One hour, which is what the MACHINE allows: a 21-scene render measures
+# ~20-22 min on four cores and about +44% on two (docs/HOSPEDAGEM.md), so it
+# fits inside an hour even on a free-tier box. Anything shorter means the
+# render is still going when the next slot falls due, the tick skips it, and
+# the cadence silently degenerates into rendering back to back forever --- the
+# owner would ask for 48 videos a day and get however many fit, with the CPU
+# pinned around the clock.
+#
+# It used to be four hours, which conflated the machine's limit with an
+# editorial one. The editorial limit is real but it is not the same number and
+# it is not this module's to enforce: below SUSTAINABLE_INTERVAL_HOURS the bot
+# says what it costs and then does as it is told.
+MIN_INTERVAL_HOURS = 1.0
+
+# Below this the cadence runs faster than the content behind it can keep up.
+# Not enforced --- warned about. The arithmetic, at one video an hour:
+#
+#   24 videos/day over 4 packs is 6/day for each, so a pack burns the 60
+#   subjects plan.py refuses in ten days, and its whole seed x angle space
+#   (64 to 108 combinations) in eleven to eighteen. After that the model is
+#   retelling the same shapes under new titles, which the normalised-text
+#   dedupe does not catch.
+#
+# Plus Buffer's median views per post FALL as cadence rises (489, 506, 487,
+# 459 across their bands), and TikTok itself caps an account at 15 posts a day.
+SUSTAINABLE_INTERVAL_HOURS = 4.0
 MAX_INTERVAL_HOURS = 168.0
 
 # The ORDER carries as much weight as the contents, and it is the one thing
@@ -548,6 +572,38 @@ class Schedule:
                 f"pauso sozinho em {AUTO_PAUSE_FAILURES}"
             )
         return "\n".join(lines)
+
+
+def interval_label(hours: float) -> str:
+    """An interval as the person wrote it. Sub-hour values read as minutes:
+    "0.5h" is a number to decode, "30min" is not."""
+    if hours < 1:
+        return f"{hours * 60:.0f}min"
+    return f"{hours:g}h"
+
+
+def parse_interval(text: str) -> float | None:
+    """An interval as hours, written the way a person writes one.
+
+    Minutes are accepted because the hours-only form could not express "every
+    half hour" at all, and that is a thing to be answered rather than
+    silently rounded: 30 asked as an hour count is thirty hours.
+    """
+    raw = text.strip().lower().replace(",", ".")
+    scale = 1.0
+    for suffix, factor in (("min", 1 / 60), ("m", 1 / 60), ("h", 1.0)):
+        if raw.endswith(suffix) and len(raw) > len(suffix):
+            raw, scale = raw[: -len(suffix)].strip(), factor
+            break
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    # "nan" and "inf" parse as floats and would be clamped to the default
+    # without anyone being told the number was nonsense.
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return value * scale
 
 
 def _hours(hours: float) -> str:

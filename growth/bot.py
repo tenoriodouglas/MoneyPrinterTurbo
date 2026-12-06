@@ -35,7 +35,14 @@ from growth.plan import PlanError, create_plan, scene_count
 from growth.produce import REPO_ROOT, ProduceError, produce
 from growth.progress import ProgressTracker
 from growth.review import FAIL, review_all
-from growth.schedule import MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS, Schedule
+from growth.schedule import (
+    MAX_INTERVAL_HOURS,
+    MIN_INTERVAL_HOURS,
+    SUSTAINABLE_INTERVAL_HOURS,
+    Schedule,
+    interval_label,
+    parse_interval,
+)
 
 API_ROOT = "https://api.telegram.org"
 # Bots may upload at most 50 MB. A 90-second vertical video lands near 24 MB,
@@ -1340,13 +1347,8 @@ class GrowthBot:
             schedule.disable("desligada aqui no chat")
             return "⏸ Desliguei a produção automática.\n\n" + schedule.describe()
 
-        try:
-            asked = float((option[:-1] if option.endswith("h") else option).replace(",", "."))
-        except ValueError:
-            return self._auto_usage()
-        # "nan" and "inf" parse as floats and would be clamped to the default
-        # without anyone being told the number was nonsense.
-        if asked != asked or asked in (float("inf"), float("-inf")):
+        asked = parse_interval(option)
+        if asked is None:
             return self._auto_usage()
 
         stored = schedule.set_interval(asked)
@@ -1356,12 +1358,36 @@ class GrowthBot:
             # thing that gets found out weeks later, from a cadence that never
             # matched the one he set.
             notice = (
-                f"⚠️ Você pediu {asked:g}h, mas eu só consigo entre "
-                f"{MIN_INTERVAL_HOURS:g}h e {MAX_INTERVAL_HOURS:g}h — mais "
-                "rápido que isso os renders se atropelam, mais lento o canal "
-                f"parece abandonado.\nGuardei {stored:g}h.\n\n"
+                f"⚠️ Você pediu {interval_label(asked)}, mas eu só consigo "
+                f"entre {MIN_INTERVAL_HOURS:g}h e {MAX_INTERVAL_HOURS:g}h.\n"
+                f"Abaixo de {MIN_INTERVAL_HOURS:g}h o render ainda está "
+                "rodando quando o próximo horário chega, então ele é pulado e "
+                "na prática a máquina só renderiza sem parar.\n"
+                f"Guardei {interval_label(stored)}.\n\n"
             )
-        return notice + f"🗓 Pronto: 1 lote a cada {stored:g}h.\n\n" + schedule.describe()
+        elif stored < SUSTAINABLE_INTERVAL_HOURS:
+            # Done as asked, with the cost said out loud. The machine can keep
+            # up below four hours; the content behind it cannot, and he posts
+            # every one of these by hand.
+            per_day = 24 / stored
+            lasts = int(60 / (per_day / 4)) if per_day > 4 else 60
+            notice = (
+                f"⚠️ <b>{per_day:.0f} vídeos por dia.</b> A máquina aguenta, "
+                "mas vale saber o que vem:\n"
+                f"• você posta todos à mão — são {per_day:.0f} por dia\n"
+                f"• cada pack repete assunto em ~{lasts} dias (hoje são "
+                "60 recusados por pack)\n"
+                "• o TikTok limita 15 posts/dia por conta\n"
+                "• a mediana de views por post da Buffer <i>cai</i> conforme a "
+                "cadência sobe — mais posts compram mais bilhetes, não posts "
+                "melhores\n"
+                f"Pra voltar: <code>/auto 12h</code>\n\n"
+            )
+        return (
+            notice
+            + f"🗓 Pronto: 1 lote a cada {interval_label(stored)}.\n\n"
+            + schedule.describe()
+        )
 
     def _cmd_plain(self, chat_id: int, text: str) -> str:
         """Treat a message with no command as a request for a video.

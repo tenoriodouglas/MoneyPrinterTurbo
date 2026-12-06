@@ -1776,18 +1776,45 @@ class TestAutoCommand(unittest.TestCase):
             self.assertEqual(bot.schedule.interval_hours, 8.0)
 
     def test_a_clamped_interval_is_not_stored_silently(self):
-        """Asking for one hour and being given four, without being told, is
+        """Asking for half an hour and being given one, without being told, is
         the kind of thing discovered weeks later from the output."""
         from growth.schedule import MIN_INTERVAL_HOURS
 
         bot = self._bot()
-        reply = bot._cmd_auto(OWNER, ["1"])
+        reply = bot._cmd_auto(OWNER, ["30min"])
         self.assertEqual(bot.schedule.interval_hours, MIN_INTERVAL_HOURS)
-        # The asked-for value has to appear, not just the stored one. "4h"
+        # The asked-for value has to appear, not just the stored one. "1h"
         # alone is already in describe(), so deleting the whole notice left
         # this test green -- on the half it is named for.
+        self.assertIn("30min", reply)
         self.assertIn("1h", reply)
-        self.assertIn("4h", reply)
+
+    def test_minutes_are_accepted_in_the_spellings_people_use(self):
+        """The hours-only form could not express a sub-hour cadence at all,
+        and a bare 30 means thirty HOURS."""
+        for text, hours in (("90min", 1.5), ("45m", 0.75), ("2h", 2.0)):
+            with self.subTest(text):
+                from growth.schedule import parse_interval
+
+                self.assertAlmostEqual(parse_interval(text), hours)
+
+    def test_an_hourly_cadence_is_allowed_and_says_what_it_costs(self):
+        """The machine keeps up below four hours; the content behind it does
+        not, and every video is posted by hand. Done as asked, with the cost
+        said out loud rather than refused."""
+        bot = self._bot()
+        reply = bot._cmd_auto(OWNER, ["1h"])
+        self.assertEqual(bot.schedule.interval_hours, 1.0)
+        self.assertIn("24", reply)          # videos a day
+        self.assertIn("à mão", reply)       # you post every one of them
+        self.assertIn("repete assunto", reply)
+        self.assertIn("/auto 12h", reply)   # the way back
+
+    def test_the_sustainable_cadence_gets_no_lecture(self):
+        """A warning on the default would be noise on every change."""
+        bot = self._bot()
+        reply = bot._cmd_auto(OWNER, ["12h"])
+        self.assertNotIn("vale saber o que vem", reply)
 
     def test_a_config_key_can_turn_automatic_production_off(self):
         """/auto off was the only switch, and it writes to a state file. A box

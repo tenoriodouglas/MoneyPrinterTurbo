@@ -15,7 +15,7 @@ vídeo no celular, revisa e publica.
 | Vídeos por lote | **1** (`VIDEOS_PER_SLOT`) |
 | Resultado | 2 vídeos/dia, 1 por canal de idioma |
 | Rotação | `ghost-stories-pt` → `ghost-stories` → `folk-horror-pt` → `folk-horror` |
-| Piso / teto do intervalo | **4 h** / **168 h** (1 semana) |
+| Piso / teto do intervalo | **1 h** / **168 h** (1 semana) |
 | Pausa automática | **3** lotes seguidos sem vídeo |
 | Estado | `storage/growth/schedule.json` |
 | Ligada de fábrica? | **Sim.** Um padrão desligado significaria que os vídeos não chegam. |
@@ -65,6 +65,7 @@ o seu termina, sem se perder.
 | `/auto on` | liga, zera o contador de falhas e conta o intervalo a partir de agora |
 | `/auto off` | desliga |
 | `/auto 8` ou `/auto 8h` | muda o intervalo para 8 horas |
+| `/auto 90min` ou `/auto 45m` | em minutos, para cadência abaixo de uma hora |
 
 Pelo terminal, o mesmo:
 
@@ -72,11 +73,11 @@ Pelo terminal, o mesmo:
 python -m growth auto                  # estado
 python -m growth auto --on
 python -m growth auto --off
-python -m growth auto --interval 8
+python -m growth auto --interval 8      # ou 90min, 45m
 python -m growth auto --json           # para script
 ```
 
-Um valor fora da faixa não é recusado, é **aparado**: `/auto 1` vira 4 h e
+Um valor fora da faixa não é recusado, é **aparado**: `/auto 30min` vira 1 h e
 `/auto 500` vira 168 h. O bot responde com o que ficou valendo, não com o que
 você pediu.
 
@@ -136,11 +137,27 @@ disputar nada com você.
 
 | Intervalo | Vídeos/dia | Por canal/semana | Custo real |
 |---|---|---|---|
-| 4 h (piso) | 6 | 21 | ~2 h de CPU/dia; assunto acaba 3× mais rápido; fila de revisão que você não vence |
-| 8 h | 3 | 10,5 | 50% mais revisão; assunto acaba mais rápido |
+| 1 h (piso) | 24 | 84 | você posta 24/dia **à mão**; cada pack repete assunto em ~10 dias; passa do limite de 15 posts/dia do TikTok |
+| 2 h | 12 | 42 | 12 posts/dia à mão; assunto repete em ~20 dias |
+| 4 h | 6 | 21 | ~2 h de CPU/dia; assunto repete em ~40 dias |
+| 8 h | 3 | 10,5 | 50% mais revisão |
 | **12 h (padrão)** | **2** | **7** | ~45 min de CPU/dia |
 | 24 h | 1 | 3,5 | metade dos bilhetes de loteria; é a faixa que a Buffer recomenda |
 | 168 h (teto) | 1 por semana | — | o canal é lido como inativo |
+
+O piso de **1 hora** é o que a *máquina* permite: um render de 21 cenas mede
+~20–22 min em 4 núcleos e cerca de +44% em 2 (`docs/HOSPEDAGEM.md`), então cabe
+numa hora até num servidor grátis. Abaixo disso o render ainda está rodando
+quando o próximo horário chega, o tick pula, e a cadência degenera em
+**renderizar sem parar** — você pediria 48 vídeos/dia e receberia os que
+couberem, com a CPU fixa em 100% o dia inteiro.
+
+Abaixo de 4 h o bot **faz o que você pedir** e diz o custo uma vez, em vez de
+recusar. O que acaba primeiro não é a máquina: é assunto. Cada pack tem de 64 a
+108 combinações de forma × ângulo e o `plan.py` recusa os 60 últimos assuntos,
+então a 24 vídeos/dia (6 por pack) um pack esgota a janela em ~10 dias e passa a
+recontar as mesmas formas com títulos novos — e o deduplicador, que compara
+texto normalizado, não pega isso.
 
 Note que **nenhuma linha dessa tabela custa views por post** — a mediana da
 Buffer é plana em todas as faixas. O que muda é quantas chances de estouro você

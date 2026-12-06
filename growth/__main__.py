@@ -325,13 +325,20 @@ def _duration(hours: float) -> str:
 def _interval_hours(raw: str) -> float:
     """--interval accepts any number the schedule can clamp, but not a
     non-number: nan and inf would be stored as the default without the clamp
-    ever reporting that the asked-for value was dropped."""
-    try:
-        value = float(raw)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"hours must be a number, got {raw!r}")
-    if value != value or value in (float("inf"), float("-inf")):
-        raise argparse.ArgumentTypeError(f"hours must be a finite number, got {raw!r}")
+    ever reporting that the asked-for value was dropped.
+
+    Minutes are accepted in the same spellings the chat takes (`30min`, `45m`,
+    `2h`), because the hours-only form could not express a sub-hour cadence at
+    all and a bare `30` means thirty HOURS.
+    """
+    from growth.schedule import parse_interval
+
+    value = parse_interval(raw)
+    if value is None:
+        raise argparse.ArgumentTypeError(
+            f"interval must be a finite number of hours, or minutes as "
+            f"'30min'; got {raw!r}"
+        )
     return value
 
 
@@ -372,7 +379,9 @@ def _cmd_auto(args: argparse.Namespace) -> int:
         MAX_INTERVAL_HOURS,
         MIN_INTERVAL_HOURS,
         STATE_PATH,
+        SUSTAINABLE_INTERVAL_HOURS,
         Schedule,
+        interval_label,
     )
 
     # Same default the bot would start with, so `growth auto` on a box with no
@@ -445,9 +454,11 @@ def _cmd_auto(args: argparse.Namespace) -> int:
     # what was asked for; exit stays 0 because a value really was stored.
     if stored is not None and abs(stored - args.interval) > 1e-9:
         print(
-            f"\nwarning: {args.interval:g}h is outside the allowed "
-            f"{MIN_INTERVAL_HOURS:g}-{MAX_INTERVAL_HOURS:g}h band; "
-            f"stored {stored:g}h instead",
+            # Echoed the way it was asked for: "0.5h" is a number to decode
+            # when what was typed was "30min".
+            f"\nwarning: {interval_label(args.interval)} is outside the "
+            f"allowed {MIN_INTERVAL_HOURS:g}-{MAX_INTERVAL_HOURS:g}h band; "
+            f"stored {interval_label(stored)} instead",
             file=sys.stderr,
         )
     return 0
@@ -850,7 +861,10 @@ def main(argv: list[str] | None = None) -> int:
         type=_interval_hours,
         default=None,
         metavar="HOURS",
-        help="hours between videos, 4-168; outside that band it is clamped",
+        help=(
+            "time between videos: hours (12, 12h) or minutes (30min). "
+            "1h to 168h; outside that band it is clamped"
+        ),
     )
     auto.add_argument("--json", action="store_true", help="machine readable output")
     auto.set_defaults(func=_cmd_auto)
