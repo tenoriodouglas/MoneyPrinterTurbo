@@ -504,15 +504,25 @@ def _ledger_by_task() -> dict[str, dict[str, Any]]:
 
 
 def _classify(row: dict[str, Any] | None) -> tuple[str, str]:
-    """What this leftover directory is, and what the owner loses with it."""
+    """What this leftover directory is, and what the owner loses with it.
+
+    A row is read as untrusted data: the ledger is append-only JSONL that a
+    failed write, an editor or an older build can leave misshapen, and one bad
+    row used to raise out of here and abort the whole prune --- which, run
+    daily from the bot, meant the disk silently stopped being reclaimed and the
+    chat said nothing.
+    """
     if row is None:
-        return "orphan", "not in the ledger; the render died before it filed anything"
+        return "foreign", "not in growth's ledger; another tool rendered this"
     subject = f"{row.get('niche_id', '')}: {row.get('subject', '')}".strip(": ")
     if row.get("published"):
         return "delivered", f"{subject} (already sent to telegram)"
-    if row.get("status") == "succeeded" and row.get("files"):
-        kept = _short_path(row["files"][0])
-        return "rendered", f"{subject} (video kept at {kept})"
+    files = row.get("files")
+    if row.get("status") == "succeeded" and files:
+        kept = ""
+        if isinstance(files, list) and files and isinstance(files[0], str):
+            kept = _short_path(files[0])
+        return "rendered", f"{subject} (video kept at {kept})" if kept else subject
     stage = row.get("failed_stage") or row.get("error") or "unknown stage"
     return "failed", f"{subject} (render failed: {str(stage)[:48]})"
 
@@ -536,6 +546,8 @@ def _cmd_prune(args: argparse.Namespace) -> int:
     rows = _ledger_by_task()
     candidates: list[dict[str, Any]] = []
     held = 0
+    foreign = 0
+    foreign_bytes = 0
     try:
         entries = sorted(TASKS_DIR.iterdir())
     except OSError:
@@ -550,6 +562,18 @@ def _cmd_prune(args: argparse.Namespace) -> int:
             held += 1
             continue
         kind, detail = _classify(rows.get(entry.name))
+        # storage/tasks is NOT growth's private scratch space: it is
+        # utils.task_dir(), shared with the engine's API and WebUI, which serve
+        # storage/tasks/<id>/final-1.mp4 as the only copy of a video nobody
+        # copied out. A directory with no row in growth's ledger was rendered
+        # by something else, and this command runs unattended from the bot
+        # every day --- so deleting it is somebody's video gone, with a line in
+        # a log nobody reads. Growth's own renders always file a row, failures
+        # included, so "not in the ledger" really does mean "not ours".
+        if kind == "foreign" and not args.include_foreign:
+            foreign += 1
+            foreign_bytes += size
+            continue
         candidates.append(
             {"path": entry, "id": entry.name, "bytes": size, "kind": kind, "detail": detail}
         )
@@ -559,6 +583,13 @@ def _cmd_prune(args: argparse.Namespace) -> int:
         print(line)
 
     window = _duration(quiet_seconds / 3600)
+    if foreign:
+        print(
+            f"\n{foreign} directory(ies) holding {_mb(foreign_bytes)} were rendered by "
+            "something other than growth (no ledger row) and are left alone."
+        )
+        print("  the api and webui serve those as the only copy of their video.")
+        print("  on a box that runs nothing else: growth prune --include-foreign --yes")
     if not candidates:
         print(f"\nnothing to prune: no task directory has been idle for {window}")
         if held:
@@ -587,8 +618,11 @@ def _cmd_prune(args: argparse.Namespace) -> int:
             item["kind"] = "FAIL"
             item["detail"] = "not removed; see the log above"
 
-    verb = "removed" if args.yes else "would remove"
-    print(f"\n{verb} {len(candidates)} task directory(ies) idle for over {window}:")
+    # Counted from what the loop actually did, not from the candidate list:
+    # the header used to say "removed 3" above rows marked [skip] and [FAIL].
+    done = sum(1 for item in candidates if item["kind"] not in ("skip", "FAIL"))
+    verb = f"removed {done}" if args.yes else f"would remove {len(candidates)}"
+    print(f"\n{verb} task directory(ies) idle for over {window}:")
     for item in candidates:
         print(f"  [{item['kind']:<9}] {item['id'][:8]} {_mb(item['bytes']):>10}  {item['detail']}")
 
@@ -779,6 +813,16 @@ def main(argv: list[str] | None = None) -> int:
         default=7.0,
         metavar="DAYS",
         help="only touch directories idle for longer than this, default 7",
+    )
+    pruning.add_argument(
+        "--include-foreign",
+        action="store_true",
+        help=(
+            "also remove task directories with no row in growth's ledger. "
+            "storage/tasks is shared with the api and webui, which serve those "
+            "as the only copy of their video; only pass this on a box that "
+            "renders nothing but growth batches"
+        ),
     )
     pruning.set_defaults(func=_cmd_prune)
 

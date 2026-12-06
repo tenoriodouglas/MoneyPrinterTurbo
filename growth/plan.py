@@ -19,6 +19,8 @@ import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+from loguru import logger
 from typing import Any
 
 from growth.niche import MAX_SCRIPT_PROMPT, Niche, load_niche, mood_tracks
@@ -129,6 +131,27 @@ def load_history(niche_id: str, limit: int = HISTORY_LOOKBACK) -> list[str]:
     return subjects[-limit:]
 
 
+def history_count(niche_id: str) -> int:
+    """How many videos this bucket has ever planned.
+
+    Separate from load_history because that one returns only the last
+    HISTORY_LOOKBACK subjects: using its length as the angle offset would
+    stop advancing at 60 and pin the pack to one angle from then on, which is
+    the bug this exists to avoid.
+    """
+    path = _history_path(niche_id)
+    if not path.is_file():
+        return 0
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            return sum(1 for line in handle if line.strip())
+    except OSError as exc:
+        # The offset only decides which angle comes next, so a count that
+        # cannot be read costs variety, never the batch.
+        logger.warning(f"could not count planned history for {niche_id}: {exc}")
+        return 0
+
+
 def append_history(niche_id: str, briefs: list[Brief]) -> None:
     """Record planned subjects so later batches do not repeat them."""
     HISTORY_DIR.mkdir(parents=True, exist_ok=True)
@@ -150,14 +173,27 @@ def _normalize(text: str) -> str:
 
 
 def build_prompt(
-    niche: Niche, count: int, history: list[str], theme: str | None = None
+    niche: Niche,
+    count: int,
+    history: list[str],
+    theme: str | None = None,
+    angle_offset: int = 0,
 ) -> str:
     """Ask for N briefs, each on a different assigned angle.
 
     A theme narrows the subject matter only. The pack keeps supplying style,
     voice, angles and guardrails, so the two compose instead of competing.
+
+    `angle_offset` is where this batch enters the angle list. It matters
+    entirely: the unattended cadence renders ONE video per batch, and without
+    an offset `i % len(angles)` is always 0, so a pack that ships eight
+    editorial angles would use the first one and only the first one, every
+    day, forever. The caller passes the number of videos the pack has already
+    made, so the angle advances with the channel.
     """
-    angles = [niche.angles[i % len(niche.angles)] for i in range(count)]
+    angles = [
+        niche.angles[(angle_offset + i) % len(niche.angles)] for i in range(count)
+    ]
     angle_lines = "\n".join(f"{i + 1}. {a}" for i, a in enumerate(angles))
     pains = "\n".join(f"- {p}" for p in niche.pain_points)
     seeds = "\n".join(f"- {s}" for s in niche.seed_topics)
@@ -237,8 +273,16 @@ def _strip_fence(text: str) -> str:
     return cleaned.strip()
 
 
-def parse_briefs(response: str, niche: Niche, count: int) -> list[Brief]:
-    """Parse and validate the model's JSON array into Briefs."""
+def parse_briefs(
+    response: str, niche: Niche, count: int, angle_offset: int = 0
+) -> list[Brief]:
+    """Parse and validate the model's JSON array into Briefs.
+
+    `angle_offset` only feeds the fallback below, for a brief the model
+    returned without an angle. It has to match what build_prompt asked for,
+    or the recorded angle would disagree with the one the script was written
+    to -- and the history that drives the offset would then be wrong too.
+    """
     cleaned = _strip_fence(response)
     start, end = cleaned.find("["), cleaned.rfind("]")
     if start == -1 or end == -1 or end <= start:
@@ -276,7 +320,12 @@ def parse_briefs(response: str, niche: Niche, count: int) -> list[Brief]:
         briefs.append(
             Brief(
                 subject=subject[:90],
-                angle=str(item.get("angle", niche.angles[position % len(niche.angles)])),
+                angle=str(
+                    item.get(
+                        "angle",
+                        niche.angles[(angle_offset + position) % len(niche.angles)],
+                    )
+                ),
                 hook=hook,
                 key_points=points[:5],
                 search_terms=terms[:5],
@@ -434,8 +483,13 @@ def generate_briefs(
     # Imported lazily so `growth niches` works without LLM configuration.
     from app.services import llm
 
-    history = load_history(history_key(niche.id, theme))
-    prompt = build_prompt(niche, count, history, theme)
+    bucket = history_key(niche.id, theme)
+    history = load_history(bucket)
+    # Where this batch enters the angle list: one past the last video this
+    # bucket produced. With VIDEOS_PER_SLOT = 1 the unattended cadence would
+    # otherwise ask for angle 0 every single day.
+    angle_offset = history_count(bucket)
+    prompt = build_prompt(niche, count, history, theme, angle_offset=angle_offset)
     response = str(llm._generate_response(prompt, app_config=app_config) or "").strip()
     if not response:
         raise PlanError(
@@ -446,7 +500,7 @@ def generate_briefs(
     # an unparseable-JSON error.
     if response.startswith("Error:"):
         raise PlanError(response[len("Error:") :].strip())
-    briefs = parse_briefs(response, niche, count)
+    briefs = parse_briefs(response, niche, count, angle_offset=angle_offset)
 
     # The model is told what is already covered, but it is not bound by it.
     known = {_normalize(s) for s in history}

@@ -585,6 +585,16 @@ app["redis_host"] = os.getenv(
     os.getenv("REDIS_HOST", app.get("redis_host", "localhost")),
 )
 
+# The generated-image style, overridable per process. A batch renders one
+# niche pack and each pack declares its own look, but material.py reads the
+# style from this single global key, so without a per-process override every
+# pack came out in whichever style was written to config.toml last. The caller
+# that knows which pack is rendering sets this on the render subprocess
+# (growth/produce.py). An empty or unset value keeps the configured style.
+_image_template = os.getenv("MPT_OPENAI_IMAGE_PROMPT_TEMPLATE", "").strip()
+if _image_template:
+    app["openai_image_prompt_template"] = _image_template
+
 ffmpeg_path = app.get("ffmpeg_path", "")
 if ffmpeg_path and os.path.isfile(ffmpeg_path):
     os.environ["IMAGEIO_FFMPEG_EXE"] = ffmpeg_path

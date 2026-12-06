@@ -92,6 +92,10 @@ AUTO_PAUSE_FAILURES = 3
 # hours, which is the only way this feature could actively hurt a channel.
 MAX_CATCH_UP_SLOTS = 1
 
+# Read the same way bot.py reads delete_after_send, so a hand-written "false"
+# in either file means the same thing.
+_FALSE_WORDS = frozenset({"0", "false", "no", "off", "nao", "não", ""})
+
 
 @dataclass(frozen=True)
 class Slot:
@@ -149,21 +153,30 @@ class Schedule:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return state
-        except (OSError, json.JSONDecodeError) as exc:
-            # A truncated state file must not stop the bot starting. Losing the
-            # position costs one repeated pack; refusing to start costs every
-            # video until someone notices.
+        except Exception as exc:
+            # A blanket catch, and it is the right shape here. This runs in
+            # __init__, which the bot calls before it starts polling, so
+            # anything that escapes kills the process at startup --- and the
+            # service is Restart=always with no rate limit, so the box
+            # restarts it every ten seconds forever while the channel goes
+            # quiet and systemd never reports a failure.
+            #
+            # The narrow version missed three real inputs: UnicodeDecodeError
+            # from a file re-saved by an ANSI-default editor (and the paused
+            # reason this module writes contains an accent, so opening the
+            # file to flip `enabled` is enough to cause it), ValueError from
+            # json's own limit on huge integer literals, and RecursionError
+            # from deeply nested JSON.
+            #
+            # Losing the position costs one repeated pack. Refusing to start
+            # costs every video until someone notices.
             logger.warning(f"ignoring unreadable schedule state {self._path}: {exc}")
             return state
         if not isinstance(raw, dict):
             logger.warning(f"ignoring schedule state {self._path}: not an object")
             return state
         for key, fallback in state.items():
-            value = raw.get(key, fallback)
-            try:
-                state[key] = type(fallback)(value)
-            except (TypeError, ValueError):
-                state[key] = fallback
+            state[key] = _coerce(raw.get(key, fallback), fallback)
         # A stored chat id wins, but a state file written before anyone had
         # messaged the bot carries a zero, and then nothing could be delivered.
         if not state["chat_id"]:
@@ -174,15 +187,32 @@ class Schedule:
     def _save(self) -> None:
         """Write the state, atomically. Never raises: a disk that cannot hold
         the position must cost the rotation, not the renders."""
+        temp = self._path.with_suffix(".json.tmp")
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            temp = self._path.with_suffix(".json.tmp")
-            temp.write_text(
-                json.dumps(self._state, indent=2, ensure_ascii=False), encoding="utf-8"
+            # allow_nan=False: json.dumps happily writes bare NaN and Infinity,
+            # which no strict JSON reader accepts. Better to fail the save and
+            # keep the last good file than to write one nothing can read.
+            payload = json.dumps(
+                self._state, indent=2, ensure_ascii=False, allow_nan=False
             )
+            with temp.open("w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                # Without this the rename can land ahead of the data on a box
+                # that loses power, leaving a zero-length state file: the
+                # rotation resets and a batch fires at the next tick, which is
+                # the double-fire this module promises not to do.
+                os.fsync(handle.fileno())
             os.replace(temp, self._path)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             logger.warning(f"could not save schedule state: {exc}")
+            # The temp file is already written when os.replace is what failed,
+            # and it accumulated one copy per save.
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     # -- settings ----------------------------------------------------------
 
@@ -276,7 +306,7 @@ class Schedule:
         # not wait half a day after the bot is first started.
         if last <= 0:
             return 0.0
-        return last + interval - self._now()
+        return _not_in_the_future(last, self._now()) + interval - self._now()
 
     def next_niche(self) -> str:
         with self._lock:
@@ -296,8 +326,8 @@ class Schedule:
             if not self._state["enabled"]:
                 return None
             interval = float(self._state["interval_hours"]) * 3600
-            last = float(self._state["last_run"])
             moment = self._now()
+            last = _not_in_the_future(float(self._state["last_run"]), moment)
             if last > 0 and moment < last + interval:
                 return None
             position = int(self._state["position"]) % len(packs)
@@ -394,6 +424,70 @@ def _hours(hours: float) -> str:
             whole, minutes = whole + 1, 0
         return f"{whole}h{minutes:02d}" if minutes else f"{whole}h"
     return f"{hours / 24:.0f} dias"
+
+
+def _not_in_the_future(last: float, moment: float) -> float:
+    """A stamp can only be in the past, whatever the file says.
+
+    `last_run` is persisted wall-clock time, which is the right choice for a
+    value that has to survive a reboot --- monotonic time means nothing after
+    one. The cost is that the clock can move backwards under it: a VPS with no
+    RTC boots with the clock ahead, the bot claims a slot and writes that
+    stamp, NTP then corrects backwards, and the stamp is in the future
+    permanently. Nothing recovers, nothing reports it, and the chat shows a
+    plausible countdown the whole time.
+
+    Clamping makes a backwards step cost at most one extra slot instead of the
+    entire skew.
+    """
+    if last > moment:
+        logger.warning(
+            f"schedule last_run is {last - moment:.0f}s in the future; "
+            "the clock moved backwards, treating it as now"
+        )
+        return moment
+    return last
+
+
+def _coerce(value: Any, fallback: Any) -> Any:
+    """Read one stored value as the type its default is, or give up on it.
+
+    `type(fallback)(value)` was wrong in two directions. `bool("false")` is
+    True, so a state file written by hand or by a script that stringifies
+    booleans turned the schedule back ON --- the cadence then renders against
+    the configuration somebody switched it off for. And `int(float("inf"))`
+    raises OverflowError, which is an ArithmeticError rather than a
+    ValueError, so it escaped __init__ and stopped the bot starting at all.
+    """
+    if isinstance(fallback, bool):
+        # The same reading of a human-written flag that bot.py uses for
+        # delete_after_send, so the two cannot disagree about "false".
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        if isinstance(value, str):
+            return value.strip().lower() not in _FALSE_WORDS
+        return fallback
+    if isinstance(fallback, (int, float)):
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            # A bool is an int in Python; an interval of True would clamp to
+            # the 4h floor and quietly triple the output.
+            return fallback
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return fallback
+        # NaN and the infinities round-trip through json, and NaN defeats
+        # every comparison: the due check `moment < last + interval` is false
+        # for it, so a batch fired at startup whatever the interval said.
+        if number != number or number in (float("inf"), float("-inf")):
+            return fallback
+        try:
+            return type(fallback)(number)
+        except (TypeError, ValueError, OverflowError):
+            return fallback
+    return type(fallback)(value) if isinstance(value, type(fallback)) else fallback
 
 
 def _clamp_interval(hours: Any) -> float:

@@ -10,6 +10,7 @@ and call to action needed to actually post it.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -31,6 +32,13 @@ LEDGER_PATH = STORAGE_DIR / "ledger.jsonl"
 # A batch of long videos on a small VPS can run for hours; the engine still
 # renders one task at a time, so the ceiling is generous rather than tight.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
+
+# How a pack's generated-image style reaches the render. The engine reads that
+# style from one global config key (app/services/material.py), so it cannot
+# travel in the manifest, and the cadence rotates four packs that exist to look
+# nothing like each other. app/config honours this variable, which makes the
+# style per batch -- and a batch is always one pack.
+IMAGE_TEMPLATE_ENV = "MPT_OPENAI_IMAGE_PROMPT_TEMPLATE"
 
 
 class ProduceError(RuntimeError):
@@ -106,8 +114,17 @@ def run_batch(
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
     quiet: bool = False,
     on_line: Callable[[str], None] | None = None,
+    image_prompt_template: str = "",
 ) -> dict[str, Any]:
     """Invoke the render CLI on a manifest and return its JSON summary.
+
+    image_prompt_template is the pack's generated-image style, and it has to
+    travel here because the engine reads it from ONE global config key rather
+    than from the task. A manifest cannot carry it, so without this every pack
+    rendered in whatever style the last `growth config --niche` wrote --- the
+    four horror channels, which exist to look nothing like each other, all came
+    out in one look. A batch is always a single pack, so the environment of
+    this subprocess is exactly the right scope for it.
 
     quiet keeps the engine's log off the terminal; on_line receives every line
     either way, which is how a caller follows a render it is not watching.
@@ -127,6 +144,11 @@ def run_batch(
     # to find the summary, to keep the render visible, and to follow progress.
     # stderr is discarded when quiet rather than piped and ignored, which would
     # deadlock the child once the pipe filled.
+    # Inherit the environment and add the override, rather than replacing it:
+    # the child needs PATH, HOME and the proxy settings to render at all.
+    env = dict(os.environ)
+    if image_prompt_template.strip():
+        env[IMAGE_TEMPLATE_ENV] = image_prompt_template.strip()
     try:
         process = subprocess.Popen(
             command,
@@ -135,6 +157,7 @@ def run_batch(
             stderr=subprocess.DEVNULL if quiet else None,
             text=True,
             bufsize=1,
+            env=env,
         )
     except OSError as exc:
         raise ProduceError(f"could not start the render CLI: {exc}") from exc
@@ -262,8 +285,24 @@ def produce(
     if not plan_file.is_file():
         raise ProduceError(f"plan.json not found in {plan_dir}")
 
+    # The pack decides the look, so it is read here and handed to the render
+    # rather than left to whatever `growth config --niche` last wrote globally.
+    # A pack that cannot be read is not fatal: the render falls back to the
+    # global template, which is the behaviour this replaces.
+    template = ""
+    try:
+        plan = json.loads(plan_file.read_text(encoding="utf-8"))
+        template = load_niche(str(plan.get("niche_id", ""))).images.prompt_template
+    except Exception as exc:
+        logger.warning(f"rendering with the global image style: {exc}")
+
     summary = run_batch(
-        manifest, stop_at=stop_at, timeout=timeout, quiet=quiet, on_line=on_line
+        manifest,
+        stop_at=stop_at,
+        timeout=timeout,
+        quiet=quiet,
+        on_line=on_line,
+        image_prompt_template=template,
     )
     records = collect(plan_file, summary)
     append_ledger(records)

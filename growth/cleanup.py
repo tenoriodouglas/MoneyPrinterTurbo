@@ -114,16 +114,31 @@ def _tree_bytes(path: Path) -> int:
     )
 
 
-def _resolve_removable(candidate: str | Path, what: str) -> Path | None:
+def _resolve_removable(
+    candidate: str | Path, what: str, roots: tuple[Path, ...] | None = None
+) -> Path | None:
     """Resolve a path and prove it sits strictly inside one of REMOVABLE_ROOTS.
+
+    `roots` narrows which of them are acceptable. A delivered file is supposed
+    to name storage/growth/out; accepting storage/tasks for it as well let a
+    ledger row reach into another task's working directory and take a live
+    render's output, or the only diagnostic a failed one left behind.
 
     Returns the resolved real path, or None when it is empty, relative, a
     removable root itself, or outside the tree. Every refusal is logged; the
     caller removes nothing in that case.
     """
-    raw = str(candidate).strip()
-    if not raw:
+    # Not stripped. Trimming turned "<dir>/a.mp4\n" into a valid path naming a
+    # DIFFERENT file -- the neighbour without the newline -- and deleted that
+    # one while the file the row actually named survived, so the next purge did
+    # it again. A row that did not parse cleanly is not a thing to normalise
+    # right before an unlink.
+    raw = str(candidate)
+    if not raw.strip():
         logger.warning(f"cleanup refused an empty {what}")
+        return None
+    if raw != raw.strip():
+        logger.warning(f"cleanup refused a {what} with surrounding whitespace: {raw!r}")
         return None
     # A relative path means something different from every working directory,
     # which is not a question to guess at right before deleting something.
@@ -131,7 +146,7 @@ def _resolve_removable(candidate: str | Path, what: str) -> Path | None:
         logger.warning(f"cleanup refused a relative {what}: {raw!r}")
         return None
 
-    for root in REMOVABLE_ROOTS:
+    for root in roots or REMOVABLE_ROOTS:
         try:
             # The repo's containment check: it realpaths both sides, so "..",
             # duplicate separators and symlinks are collapsed before the
@@ -145,11 +160,31 @@ def _resolve_removable(candidate: str | Path, what: str) -> Path | None:
             )
         except ValueError:
             continue
-        if resolved == root:
-            # Containment accepts the root itself; wiping a whole root is never
-            # what a per-task or per-row purge meant to do.
+        # Compared against the RESOLVED root. The constants are resolved at
+        # import, but a root that did not exist then and is later created as a
+        # symlink leaves this process holding an unresolved one -- and the bot
+        # imports this module weeks before it runs. Unresolved, the comparison
+        # misses and a path that resolves back to the root wipes all of it.
+        if resolved == root.resolve():
             logger.warning(f"cleanup refused to remove the root itself: {resolved}")
             return None
+        # Same filesystem as its root, or it is a mount point. realpath follows
+        # symlinks and nothing else, so a directory MOUNTED under a root
+        # resolves to itself, passes containment, and rmtree then empties
+        # storage that lives outside the roots entirely. An operator short of
+        # disk mounting a bigger volume under storage/tasks is the ordinary way
+        # to arrive here, and this command runs unattended.
+        try:
+            if resolved.stat().st_dev != root.stat().st_dev:
+                logger.warning(
+                    f"cleanup refused a {what} on another filesystem, "
+                    f"it is a mount point: {resolved}"
+                )
+                return None
+        except OSError:
+            # Already gone, or unreadable. Deletion is idempotent, so letting
+            # it through costs nothing; _remove finds nothing to do.
+            pass
         return resolved
 
     roots = ", ".join(str(root) for root in REMOVABLE_ROOTS)
@@ -212,7 +247,15 @@ def purge_task(task_id: str) -> int:
     # The id is proven to be a bare UUID and cannot escape, but the assembled
     # path still goes through containment: storage/tasks may itself be a link,
     # and the entry under it may be one too.
-    target = _resolve_removable(TASKS_DIR / task_id, "task directory")
+    entry = TASKS_DIR / task_id
+    # Refused before resolving. tasks/A as a symlink to tasks/B is contained
+    # either way, so containment lets it past -- and then purge_task(A) deletes
+    # B's tree, reports B's bytes against A, and leaves A behind to do it again
+    # on the next run. A task directory is a directory, never a link to one.
+    if entry.is_symlink():
+        logger.warning(f"cleanup refused a task directory that is a symlink: {entry}")
+        return 0
+    target = _resolve_removable(entry, "task directory")
     if target is None:
         return 0
     return _remove(target)
@@ -230,7 +273,9 @@ def purge_delivered(record: dict[str, Any]) -> int:
     """
     freed = 0
     for entry in record.get("files") or []:
-        delivered = _resolve_removable(entry, "delivered file")
+        delivered = _resolve_removable(
+            entry, "delivered file", roots=(DELIVERED_DIR,)
+        )
         if delivered is None:
             continue
         # A ledger row is data, and `files` is supposed to name the collected

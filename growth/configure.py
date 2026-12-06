@@ -60,7 +60,13 @@ def load_app_config(config_path: Path | None = None) -> dict[str, Any] | None:
         # engine renders from happily is a parse error to bare tomllib.
         text = path.read_text(encoding="utf-8-sig").lstrip("﻿")
         table = tomllib.loads(text).get("app", {})
-    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+    except (OSError, ValueError, AttributeError):
+        # ValueError rather than TOMLDecodeError alone: a config.toml saved by
+        # a latin-1 or UTF-16 editor raises UnicodeDecodeError, which is a
+        # ValueError and used to escape. It escaped into the bot's delete
+        # decision and into /disk, so a file in the wrong encoding silently
+        # turned a successful batch into a reported failure and left /disk
+        # mute. TOMLDecodeError is a ValueError too, so this still covers it.
         return None
     return table if isinstance(table, dict) else None
 

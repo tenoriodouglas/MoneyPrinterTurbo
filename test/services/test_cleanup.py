@@ -55,9 +55,10 @@ def _inside(path: Path, root: Path) -> bool:
 class CleanupCase(unittest.TestCase):
     """Points the module at a throwaway tree, with somewhere outside it.
 
-    Both REMOVABLE_ROOTS and TASKS_DIR are patched. purge_task builds its path
-    from TASKS_DIR, so patching the roots alone would leave it aimed at the
-    real storage/tasks: every test below would then pass by refusal, proving
+    REMOVABLE_ROOTS, TASKS_DIR and DELIVERED_DIR are all patched. purge_task
+    builds its path from TASKS_DIR and purge_delivered narrows containment to
+    DELIVERED_DIR, so patching the roots alone would leave both aimed at the
+    real storage/: every test below would then pass by refusal, proving
     nothing, while a careless one could delete a real render.
     """
 
@@ -74,6 +75,7 @@ class CleanupCase(unittest.TestCase):
         patcher = patch.multiple(
             cleanup_module,
             TASKS_DIR=self.tasks,
+            DELIVERED_DIR=self.delivered,
             REMOVABLE_ROOTS=(self.tasks, self.delivered),
         )
         patcher.start()
@@ -200,7 +202,10 @@ class TestDiskReportOnlyReads(CleanupCase):
         self.assertEqual(set(report), {str(self.tasks), str(self.delivered)})
         # Equal, not greater: the only content under the root is the 400-byte
         # file, and directory inodes are deliberately not counted.
-        self.assertGreaterEqual(report[str(self.tasks)], 400)
+        # Exactly 400, not "at least": a mutation tripling every figure in the
+        # report -- the over-report this class calls a lie -- passed the whole
+        # file while this was assertGreaterEqual.
+        self.assertEqual(report[str(self.tasks)], 400)
 
     def test_a_root_that_does_not_exist_reports_zero(self):
         """storage/growth/out only appears after the first batch is filed."""
@@ -354,19 +359,52 @@ class TestSymlinkOutOfTheRootsIsNotFollowed(CleanupCase):
         self.assertTrue(elsewhere.is_dir())
         self.assertTrue((elsewhere / "final-1.mp4").is_file())
 
-    def test_a_link_pointing_back_inside_the_roots_is_still_removable(self):
+    def test_a_link_landing_elsewhere_in_the_same_root_is_still_removable(self):
         """The rule is where the path lands, not whether a link was involved;
-        refusing every link would leave real working directories behind."""
-        real = self.tasks / TASK_ID
-        real.mkdir()
-        (real / "final-1.mp4").write_bytes(b"r" * 700)
+        refusing every link would leave real collected files behind."""
+        real = self.delivered / "real.mp4"
+        real.write_bytes(b"r" * 700)
         link = self.delivered / "shortcut.mp4"
-        link.symlink_to(real / "final-1.mp4")
+        link.symlink_to(real)
         self.assertEqual(
             cleanup_module.purge_delivered({"files": [str(link)], "task_id": ""}),
             700,
         )
-        self.assertFalse((real / "final-1.mp4").exists())
+
+    def test_a_delivered_entry_may_not_reach_into_a_task_directory(self):
+        """This test previously asserted the opposite, and the opposite was a
+        hole. `files` names collected copies under storage/growth/out; a row
+        resolving into storage/tasks instead reaches another render's working
+        directory, where it can take a live batch's output or the only
+        diagnostic a failed one left. Nothing in the pipeline produces such a
+        row -- produce.collect copies with shutil.copy2 and makes no links --
+        so there is no legitimate case to preserve, and a ledger row is data.
+        """
+        real = self.tasks / TASK_ID
+        real.mkdir()
+        victim = real / "final-1.mp4"
+        victim.write_bytes(b"r" * 700)
+        link = self.delivered / "shortcut.mp4"
+        link.symlink_to(victim)
+
+        self.assertEqual(
+            cleanup_module.purge_delivered({"files": [str(link)], "task_id": ""}),
+            0,
+        )
+        self.assertTrue(victim.is_file(), "it reached into a task directory")
+        self.assertTrue(link.is_symlink(), "the refused entry was removed anyway")
+
+    def test_a_delivered_entry_naming_a_task_path_outright_is_refused(self):
+        """The same hole without a link in the way."""
+        real = self.tasks / TASK_ID
+        real.mkdir()
+        victim = real / "final-1.mp4"
+        victim.write_bytes(b"v" * 500)
+        self.assertEqual(
+            cleanup_module.purge_delivered({"files": [str(victim)], "task_id": ""}),
+            0,
+        )
+        self.assertTrue(victim.is_file())
 
 
 class TestTaskIdIsNotAPath(CleanupCase):
