@@ -188,6 +188,11 @@ Still to do, by hand, in config.toml:
 Then try one video end to end:
   .venv/bin/python -m growth run ai-tools --count 1
 
-To render every morning without logging in:
-  deploy/install-timer.sh ai-tools 3
+To have videos arrive on your phone without asking, run the bot as a service:
+  deploy/install-bot.sh
+It carries its own schedule and delivers to Telegram; see docs/AUTOMACAO.md.
+
+deploy/install-timer.sh is the older scheduler. It renders into a folder on
+this machine and delivers nothing, so it only suits a box with no bot token,
+and it refuses to install alongside the bot's schedule.
 NEXT

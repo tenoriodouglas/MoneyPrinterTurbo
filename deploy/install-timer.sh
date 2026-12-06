@@ -43,15 +43,33 @@ MINUTE="${AT##*:}"
 # the two schedules are silent about each other, so the owner would find out
 # from a full disk weeks later.
 SCHEDULE_STATE="$REPO_DIR/storage/growth/schedule.json"
+
+# Asked unconditionally, NOT gated on the state file existing. The schedule is
+# enabled by DEFAULT and the file is only written once something changes it, so
+# on a fresh box -- between install-bot.sh finishing and the first slot or the
+# owner's first message -- "no file" means ON while a file test reads it as off.
+# That is the false negative that matters: it installs a second producer in
+# silence, which is the whole thing this guard exists to stop.
+#
+# `growth auto --json` is authoritative, needs no token and no network, and
+# does not write the state file. If it cannot answer, assume ON: refusing a
+# timer that was not needed costs one flag, installing one that was costs
+# double renders and a disk nobody is watching.
 BOT_AUTO=""
-if [ -f "$SCHEDULE_STATE" ]; then
-    # Ask the CLI, which is authoritative; fall back to reading the state file
-    # directly, so an older checkout without `growth auto` still gets warned.
-    BOT_AUTO="$("$VENV_PY" -m growth auto --json 2>/dev/null \
-        | grep -o '"enabled"[[:space:]]*:[[:space:]]*true' || true)"
-    if [ -z "$BOT_AUTO" ]; then
-        BOT_AUTO="$(grep -o '"enabled"[[:space:]]*:[[:space:]]*true' "$SCHEDULE_STATE" || true)"
+if AUTO_JSON="$("$VENV_PY" -m growth auto --json 2>/dev/null)"; then
+    if printf '%s' "$AUTO_JSON" | grep -q '"enabled"[[:space:]]*:[[:space:]]*true'; then
+        BOT_AUTO="enabled"
     fi
+elif [ -f "$SCHEDULE_STATE" ]; then
+    # Older checkout with no `growth auto`: read the file, and read an
+    # explicit false as off.
+    if ! grep -q '"enabled"[[:space:]]*:[[:space:]]*false' "$SCHEDULE_STATE"; then
+        BOT_AUTO="enabled"
+    fi
+else
+    # No CLI and no state file: this checkout predates the in-bot schedule
+    # entirely, so there is nothing to collide with.
+    BOT_AUTO=""
 fi
 
 if [ -n "$BOT_AUTO" ] && [ "${ALLOW_WITH_BOT_SCHEDULE:-}" != "1" ]; then
@@ -136,8 +154,15 @@ else
     # Rewrite only this niche's line so re-running never duplicates it and
     # never touches the user's other cron entries.
     EXISTING="$(crontab -l 2>/dev/null || true)"
-    printf '%s\n' "$EXISTING" | grep -vF "$MARKER" | grep -v '^$' | {
-        cat
+    # Each grep gets its own `|| true`. Under `set -o pipefail` a grep that
+    # matches nothing exits 1 and `set -e` then aborted the script -- AFTER
+    # `crontab -` had already written the job, so a first-time install on an
+    # empty crontab succeeded and then printed none of the instructions below
+    # and exited 1. That is the WSL path this script exists to serve.
+    KEPT="$(printf '%s\n' "$EXISTING" | grep -vF "$MARKER" || true)"
+    KEPT="$(printf '%s\n' "$KEPT" | grep -v '^$' || true)"
+    {
+        [ -n "$KEPT" ] && printf '%s\n' "$KEPT"
         printf '%s\n' "$LINE"
     } | crontab -
 

@@ -56,19 +56,41 @@ está no `growth/schedule.py`.
 recebe **1 vídeo por dia (7 por semana)** e cada pack volta com assunto novo a
 cada **2 dias**.
 
-Por que 7 por semana por canal:
+Por que 7 por semana por canal — e aqui o argumento honesto é mais estreito do
+que parece à primeira vista.
 
-- A análise da **Buffer sobre 11,4 milhões de posts no TikTok** coloca o melhor
-  ganho de views por post na faixa de **6 a 10 posts por semana (~+29%)**,
-  acima da faixa de 2 a 5 (~+17%). Sete está dentro da faixa melhor.
+A análise da **Buffer sobre 11,4 milhões de posts e 150 mil contas no TikTok**
+compara cada faixa contra postar 1×/semana:
+
+| Posts/semana | Views por post | Views **medianas** por post |
+|---|---|---|
+| 1 | referência | 489 |
+| 2 a 5 | até **+17%** | 506 |
+| 6 a 10 | até **+29%** | 487 |
+| 11+ | até **+34%** | 459 |
+
+Leia a segunda coluna. **A mediana é plana e depois cai.** O ganho não é o vídeo
+típico render mais — é a distribuição ficar mais torta, com mais chance de um
+estourar. A própria Buffer resume: *postar mais ajuda, mas principalmente
+porque aumenta sua chance de dar sorte.* E a recomendação dela é **2 a 5 por
+semana**, como o melhor ganho por post extra.
+
+Ou seja: **esta cadência não é "a frequência que os dados dizem ser a melhor".**
+É uma aposta que custa quase nada — a máquina está ociosa de madrugada, então
+2 renders/dia compram mais bilhetes de loteria que 5/semana, e o vídeo típico
+rende praticamente o mesmo nos dois casos. Se você preferir gastar menos
+máquina, perde muito pouco cortando pela metade.
+
+O que de fato limita:
+
 - A orientação para **YouTube Shorts se concentra em 3 a 5 por semana**. Um por
   dia fica confortavelmente acima disso.
-- Toda fonte diz a mesma coisa: **ritmo constante vence rajada**. Postar muito
-  numa semana e desaparecer na seguinte é o erro comum, e é exatamente o que
-  um intervalo fixo não deixa acontecer.
-- **O assunto é o que acaba primeiro**, não a máquina. Cada pack é cobrado de
-  um assunto novo a cada 48 horas, e o `growth/plan.py` recusa os **60**
-  últimos — há folga antes de começar a repetir.
+- **Ritmo constante vence rajada.** Postar muito numa semana e desaparecer na
+  seguinte é o erro comum, e é o que um intervalo fixo não deixa acontecer.
+- **O assunto é o que acaba primeiro**, não a máquina — e é esse o limite que
+  realmente aperta. Cada pack é cobrado de um assunto novo a cada 48 horas, e o
+  `growth/plan.py` recusa os **60** últimos. Há folga, mas é finita, e cadência
+  mais rápida gasta mais rápido.
 
 E por que não mais rápido: o piso de **4 horas** é medido, não escolhido. Um
 render leva **~20 min** e satura perto de **2,7 núcleos** (`docs/HOSPEDAGEM.md`).
@@ -79,13 +101,17 @@ disputar nada com você.
 
 ### O que você perde mudando o intervalo
 
-| Intervalo | Vídeos/dia | Por canal/semana | O que você abre mão |
+| Intervalo | Vídeos/dia | Por canal/semana | Custo real |
 |---|---|---|---|
-| 4 h (piso) | 6 | 21 | sai da faixa da Buffer por cima; 2 h de CPU por dia; fila de revisão que você não vence (`docs/MONETIZACAO.md`, seção 6) |
-| 8 h | 3 | 10,5 | ainda na borda da faixa boa, mas 50% mais revisão |
-| **12 h (padrão)** | **2** | **7** | nada |
-| 24 h | 1 | 3,5 | cai para a faixa de 2–5, de ganho menor |
+| 4 h (piso) | 6 | 21 | ~2 h de CPU/dia; assunto acaba 3× mais rápido; fila de revisão que você não vence |
+| 8 h | 3 | 10,5 | 50% mais revisão; assunto acaba mais rápido |
+| **12 h (padrão)** | **2** | **7** | ~45 min de CPU/dia |
+| 24 h | 1 | 3,5 | metade dos bilhetes de loteria; é a faixa que a Buffer recomenda |
 | 168 h (teto) | 1 por semana | — | o canal é lido como inativo |
+
+Note que **nenhuma linha dessa tabela custa views por post** — a mediana da
+Buffer é plana em todas as faixas. O que muda é quantas chances de estouro você
+compra, e quanto de máquina, assunto e revisão isso consome.
 
 O gargalo nunca é o render. É você revisar — `docs/MONETIZACAO.md` é explícito:
 1 a 3 por dia **no total**, não por mercado.
@@ -165,7 +191,7 @@ justamente os que ele preserva.
 |---|---|
 | Ver o que está ocupado | `/disk` no Telegram |
 | Guardar tudo no servidor | `delete_after_send = false` em `[app]` do `config.toml` |
-| Recuperar o que a entrega não alcança | automático, 1×/dia — ou `python -m growth prune` na hora |
+| Recuperar o que a entrega não alcança | automático, 1×/dia — ou `.venv/bin/python -m growth prune --yes` na hora |
 
 A limpeza por entrega não cobre tudo: **o que nunca é entregue nunca é
 apagado.** São dois casos — render que falhou (não houve upload, logo não houve
@@ -286,9 +312,11 @@ licenças que servem e as que não servem (`-NC` não serve) e o aviso sobre
 Content ID, que é o que de fato tira o dinheiro. Um pack apontando para pasta
 vazia não quebra: emite só um aviso e segue no acervo genérico.
 
-Observação: a tabela de humores desse README foi escrita antes dos packs
-`folk-horror`, então ela ainda lista `mystery` como pasta do `ufo-sightings` e
-`dark` como do `ghost-stories` apenas.
+As 29 faixas do acervo antigo **não resolvem**, e isso está medido, não
+suposto: todas as 29 estão em modo **maior** (zero em menor) e o brilho delas
+cabe num intervalo de 491 a 566 Hz, desvio de 19 Hz — um timbre só. Terror pede
+harmonia menor ou não resolvida. A seção 7 do `resource/songs/README.md` tem os
+números e como reproduzi-los.
 
 ### 2. Nada é publicado automaticamente
 
@@ -298,11 +326,13 @@ integração com TikTok nem com YouTube, e o motivo está na seção 3 do
 canal, e o que separa um canal que sobrevive de um que cai é alguém ter opinião
 sobre cada vídeo antes de ele subir.
 
-### 3. Lote agendado durante um `/run` é pulado, não enfileirado
+### 3. Lote agendado durante um `/run` espera, não enfileira
 
 O bot faz um render de cada vez. Se o horário cair enquanto você está rodando
-um `/run` ou um `/tema` manual, **aquele lote não acontece** — ele não fica
-esperando na fila. O próximo sai no horário seguinte.
+um `/run` ou um `/tema` manual, o lote automático **não é perdido**: o
+agendador olha o relógio a cada minuto, então ele sai cerca de um minuto depois
+que o seu render manual termina. Nada se acumula numa fila — é um slot só,
+esperando a vez.
 
 ### 4. Máquina desligada três dias deve um vídeo, não seis
 

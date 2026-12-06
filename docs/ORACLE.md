@@ -52,7 +52,7 @@ Console → **Compute** → **Instances** → **Create instance**.
 | SSH | cole sua chave pública | Guarde a privada, não há segunda chance |
 
 **Ampere A1 é ARM (`aarch64`), não x86.** O `bootstrap-ubuntu.sh` já declara
-suporte a ARM e fixa Python 3.11, e todas as dependências do projeto têm wheel
+suporte a ARM e aceita Python 3.11, 3.12 ou 3.13, e todas as dependências do projeto têm wheel
 para `aarch64`. O `ffmpeg` do apt do Ubuntu também é nativo ARM. Na prática
 você não deve sentir diferença, mas é a causa provável se algum pacote
 resolver compilar do zero.
@@ -161,7 +161,7 @@ legendas e cada cena gerada — bem mais que o vídeo final.
 | Comando | O que faz |
 |---|---|
 | `/disk` no chat | quanto os renders estão ocupando |
-| `python -m growth prune` | lista o que daria para apagar, **sem apagar** |
+| `.venv/bin/python -m growth prune` | lista o que daria para apagar, **sem apagar** |
 | `python -m growth prune --yes` | apaga de verdade |
 
 Por padrão o bot **apaga do servidor cada vídeo depois de entregar no
@@ -239,17 +239,27 @@ O que modera o risco, honestamente:
 - A Oracle escreve "**podem** ser recuperadas", não "serão". Muita gente roda
   instância de uso baixo por anos. Não há prazo, aviso prévio nem período de
   carência documentado na página.
-- Os três critérios são **simultâneos**. O bot fica de pé o tempo todo com
-  Python carregado e uma conexão aberta no Telegram, então rede e memória podem
-  não ficar abaixo de 20%. A página não diz como mede rede, então não dá para
-  prometer isso — só para registrar que a régua não é só CPU.
+- Os três critérios são **simultâneos**, mas isso não te salva, e seria
+  desonesto sugerir que salva. Memória é mensurável: um render tem pico de
+  586 MB (`docs/HOSPEDAGEM.md`), que em 12 GB é **4,8%** — e parado fica perto
+  de 2%. Esse critério vai dar "ociosa" com folga, como esta própria página diz
+  nove linhas acima ("os 12 GB sobram com folga"). Rede é a mesma história:
+  long polling do Telegram mais dois uploads de ~24 MB por dia não chegam perto
+  de 20% de uma vNIC A1. A página não documenta como mede rede, então aí não dá
+  para afirmar — mas em memória não há incerteza nenhuma.
+
+- Uma ressalva de método: a conta acima supõe amostragem por minuto, e a Oracle
+  **não documenta o intervalo**. A conclusão se mantém a 1, 5 e 15 minutos, mas
+  se a medida for média horária ela se inverte (14 renders/semana cairiam em
+  14 baldes de ~33%, acima dos 20%). Trate como suposição, não como aritmética
+  tirada da página.
 
 Suas opções reais:
 
 | Opção | Custo |
 |---|---|
 | Aceitar o risco com 2/dia | Pode perder a instância sem aviso. Guarde backup do `config.toml`. |
-| `/auto 6h` → 4 renders/dia (~80 min/dia) | Passa da régua de CPU, mas publica 2/dia por canal (14/semana), acima da faixa de 6–10/semana que a análise da Buffer mede como melhor. |
+| `/auto 6h` → 4 renders/dia (~80 min/dia) | Passa da régua de CPU. **Não custa views por post**: a mediana da Buffer é plana em todas as faixas (veja `docs/AUTOMACAO.md`). O custo real é máquina, assunto acabando 2× mais rápido e 2× mais vídeo para você revisar. |
 | Rodar na sua própria máquina | Sem risco de recuperação, mas tem que ficar ligada. |
 
 A troca é essa, e é sua: cadência melhor para o algoritmo, ou instância mais
@@ -269,10 +279,10 @@ segura contra a Oracle.
 | Sintoma | Causa provável | O que fazer |
 |---|---|---|
 | "Out of host capacity" | sem host A1 livre no AD | seção 3 |
-| pacote tentando compilar | wheel ARM faltando | confira `uname -m` = `aarch64` e Python 3.11 |
+| pacote tentando compilar | wheel ARM faltando | confira `uname -m` = `aarch64`; o bootstrap aceita Python 3.11, 3.12 ou 3.13 |
 | render morre no meio | OOM | crie swap (seção 4); confira `free -h` |
-| render falha sem motivo claro | disco cheio | `/disk`, depois `growth prune --yes` |
+| render falha sem motivo claro | disco cheio | `/disk`, depois `.venv/bin/python -m growth prune --yes` |
 | bot não volta depois do boot | serviço não habilitado | `systemctl is-enabled mpt-growth-bot` |
 | bot não responde no Telegram | webhook registrado no token | reinicie o bot; ele remove webhook ao subir |
-| nenhum lote automático sai | agendador pausado sozinho | `growth doctor`, depois `growth auto --on` |
+| nenhum lote automático sai | agendador pausado sozinho | `.venv/bin/python -m growth doctor`, depois `--auto on` no chat |
 | instância desapareceu | recuperada por ociosidade | seção da ociosidade |

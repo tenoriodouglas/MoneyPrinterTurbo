@@ -48,8 +48,8 @@ colocado aqui dentro muda o sorteio antigo**.
 
 ## 2. As pastas e quem usa cada uma
 
-Quatro humores, escolhidos lendo os 18 packs de `niches/` e agrupando por
-necessidade real. São 9 temas × 2 idiomas (`en` e `pt-BR`); o par de idiomas de
+Quatro humores, escolhidos lendo os 20 packs de `niches/` e agrupando por
+necessidade real. São 10 temas × 2 idiomas (`en` e `pt-BR`); o par de idiomas de
 um mesmo tema sempre usa o mesmo humor, porque o que muda é a língua da narração,
 não o clima do assunto.
 
@@ -132,7 +132,7 @@ parser aplica hoje:
 - **Declarar `mood` e `prompt` juntos é útil**, e o código diz isso: o `mood` é
   o fallback de quando o provedor não está configurado.
 
-Os 18 packs já declaram a seção. A tabela acima é o mapeamento
+Os 20 packs já declaram a seção. A tabela acima é o mapeamento
 completo; se algum pack ainda não tiver `[music]`, ele simplesmente continua no
 acervo genérico até ganhar a seção.
 
@@ -339,20 +339,26 @@ trilha serve a terror**, e o resultado as desqualifica.
 | Medida | Resultado nas 29 |
 |---|---|
 | Modo harmônico | **29 em maior, 0 em menor** |
-| Brilho (centroide espectral) | 430–597 Hz, mediana 541, desvio **35 Hz** |
-| BPM detectado | 51–185, agrupado em 83/89/103 e seus dobros (172, 185) |
+| Brilho (centroide espectral) | 491–566 Hz, mediana 541, desvio **19 Hz** |
+| BPM detectado | 83,4–184,6, em sete valores: 83,4 / 86,1 / 89,1 / 92,3 / 103,4 / 172,3 / 184,6 |
 
 Os dois primeiros é que importam:
 
 - **Modo maior, todas as 29.** Dread se constrói em harmonia menor ou não
   resolvida. Uma faixa em maior sob uma história de assombração não soa neutra,
   soa *errada* — e esse é um fato medido, não uma questão de gosto.
-- **Desvio de brilho de 35 Hz** num conjunto de 29 arquivos. Para comparar: ir
-  de um drone de cello para um piano claro muda o centroide em várias vezes,
-  não em 6%. Elas têm um timbre só.
+- **Desvio de brilho de 19 Hz** num conjunto de 29 arquivos, ou seja ~3,5% em
+  torno da mediana. Para comparar: ir de um drone de cello para um piano claro
+  muda o centroide em várias vezes. Elas têm um timbre só.
 
-O BPM parece variar, mas não varia: 185 é o dobro de 92 e 172 o dobro de 86, ou
-seja, é o detector achando múltiplos do mesmo pulso.
+O BPM parece variar, mas não varia: 184,6 é o dobro de 92,3 e 172,3 o dobro de
+86,1 — é o detector achando múltiplos do mesmo pulso.
+
+> Correção: uma versão anterior desta tabela dizia 430–597 Hz com desvio de
+> 35 Hz e BPM a partir de 51. Aqueles números saíram de medir só os primeiros
+> 60 segundos de cada arquivo. Medindo os arquivos inteiros, o espalhamento é
+> **menor** do que o publicado antes — a conclusão fica mais forte, não mais
+> fraca.
 
 Isso fecha a questão que a seção 1 abriu por duração e loudness, agora por um
 eixo independente: **nenhuma das 29 serve para `dark/` nem para `mystery/`.** Não
@@ -360,7 +366,7 @@ vale seu tempo ouvir as 29 esperando achar uma — para os packs de terror, não
 existe. Para `calm/` algumas talvez sirvam, e aí sim é ouvir e copiar (não
 mover — mover muda o acervo genérico).
 
-Como reproduzir a medição, se quiser conferir: carregue cada arquivo com
+Como reproduzir a medição, se quiser conferir: carregue cada arquivo INTEIRO com
 `librosa`, correlacione o croma médio com os perfis maior e menor de Krumhansl
 e tire o centroide espectral médio.
 

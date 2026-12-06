@@ -504,8 +504,18 @@ def _check_rotation() -> Check:
     for pack in HORROR_ROTATION:
         try:
             load_niche(pack)
-        except (NicheError, OSError) as exc:
-            broken.append(f"{pack} ({str(exc).splitlines()[0][:40]})")
+        except Exception as exc:
+            # Blanket: a pack holding a byte tomllib cannot decode raises
+            # UnicodeDecodeError, which is neither NicheError nor OSError, and
+            # it escaped into the preflight.
+            #
+            # The reason is cut from the END. load_niche formats its errors as
+            # "<absolute path>: <reason>", so a 40-character slice from the
+            # front was entirely consumed by the path and three completely
+            # different causes -- a syntax error, an unknown voice, a missing
+            # field -- all printed as the same truncated path.
+            reason = str(exc).splitlines()[0]
+            broken.append(f"{pack} ({reason[-70:]})")
 
     total = len(HORROR_ROTATION)
     if not broken:
@@ -513,12 +523,17 @@ def _check_rotation() -> Check:
     if len(broken) == total:
         return Check(
             "rotation", FAIL, f"none of the {total} horror packs load: {', '.join(broken)}"[:150],
-            "git pull, then `python -m growth niches` to see what parsed",
+            "fix the pack, then `python -m growth niches` to see what parsed",
         )
+    # Not "reduced output": the scheduler drops a missing pack and keeps
+    # filling every slot, so the cadence holds and ONE LANGUAGE CHANNEL GOES
+    # DARK while the other doubles. That is the burst-then-dormant pattern the
+    # rotation order exists to prevent, and it is worse than fewer videos.
     return Check(
         "rotation", WARN,
-        f"{len(broken)} of {total} horror packs will be skipped: {', '.join(broken)}"[:150],
-        "git pull; the cadence runs at reduced output until they load",
+        f"{len(broken)} of {total} horror packs are skipped, so one language "
+        f"channel gets every slot: {', '.join(broken)}"[:150],
+        "fix the pack; until then the other channel posts nothing",
     )
 
 
@@ -534,15 +549,28 @@ def _check_schedule() -> Check:
     from growth.schedule import STATE_PATH, Schedule
 
     corrupt = ""
-    if STATE_PATH.is_file():
+    if STATE_PATH.exists():
         import json
 
         try:
+            if not STATE_PATH.is_file():
+                raise OSError("not a regular file")
             json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            # Recoverable: Schedule ignores an unreadable file and starts from
-            # its defaults, so the cost is a repeated pack, not a lost cadence.
-            corrupt = f"; state file unreadable ({type(exc).__name__}), position lost"
+        except Exception as exc:
+            # Recoverable, but not healthy: Schedule ignores an unreadable
+            # file and starts from its defaults, so the cadence survives and
+            # the rotation position is lost on every restart. Reported as a
+            # WARN rather than folded into an OK line -- the fix string is
+            # only printed for a row that is not OK, so as an OK it carried
+            # advice nothing would ever show.
+            corrupt = f"{type(exc).__name__}"
+    if corrupt:
+        return Check(
+            "schedule", WARN,
+            f"the state file is unreadable ({corrupt}); the rotation restarts "
+            f"from the first pack on every boot: {STATE_PATH}"[:150],
+            f"delete it and it is rebuilt: rm {STATE_PATH}",
+        )
 
     schedule = Schedule()
     interval = schedule.interval_hours
@@ -561,8 +589,7 @@ def _check_schedule() -> Check:
     return Check(
         "schedule", OK,
         f"on, 1 video every {interval:g}h (~{per_day:.0f}/day), next: "
-        f"{schedule.next_niche()}{corrupt}"[:150],
-        "python -m growth auto --off" if corrupt else "",
+        f"{schedule.next_niche()}"[:150],
     )
 
 

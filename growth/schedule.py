@@ -19,12 +19,26 @@ narrated in Portuguese and two in English. That gives each of the two
 language channels one video per day, and gives each individual pack a fresh
 subject every second day.
 
-Seven posts per week per channel is a deliberate choice, not a guess:
+Seven posts per week per channel is a deliberate choice, and the honest
+argument for it is narrower than it first looks.
 
-- Buffer's analysis of 11.4M TikTok posts puts the largest views-per-post
-  gain in the 6-10 posts-per-week band (about +29%), above the 2-5 band
-  (about +17%). Seven sits inside the better band without touching the
-  burst-then-dormant pattern every source warns about.
+Buffer's analysis of 11.4M TikTok posts across 150k accounts reports three
+bands against posting once a week: 2-5 posts gives up to +17% views per
+post, 6-10 up to +29%, and 11+ up to +34%. So more is monotonically better
+by that measure, and 11+ is the top band --- but the same study's median
+tells the real story. Median views per post are 489, 506, 487 and 459 across
+those bands: flat, then falling. The lift is not the typical video doing
+better, it is a wider spread with more chances of a breakout. Buffer's own
+recommendation is 2-5 per week, as the most efficient gain per extra post.
+
+So this cadence is NOT "the frequency the data says is best". It is a bet
+that costs almost nothing: the machine is idle anyway, so two renders a day
+buys more chances at a breakout than five a week would, and the typical
+video performs about the same either way. Anyone who would rather spend less
+machine time, or has less subject matter, loses very little by halving it.
+
+What genuinely bounds it:
+
 - Guidance for Shorts clusters at 3-5 per week. One per day per channel is
   above that and still nowhere near the volume that reads as automated
   flooding on a young faceless channel.
@@ -32,9 +46,10 @@ Seven posts per week per channel is a deliberate choice, not a guess:
   (docs/HOSPEDAGEM.md). Two a day is about forty-five minutes of real work,
   which a free-tier box absorbs overnight without ever competing with
   anything the owner is doing.
-- Subject exhaustion is the quiet failure mode. Each pack is asked for a new
-  subject every 48 hours and plan.py refuses the last 60, so the model has
-  room before it starts circling.
+- Subject exhaustion is the quiet failure mode, and it is the one that
+  actually binds. Each pack is asked for a new subject every 48 hours and
+  plan.py refuses the last 60, so the model has room --- but it is finite,
+  and a faster cadence spends it faster.
 
 MIN_INTERVAL_HOURS is the floor, and it is a measured one: two renders closer
 together than four hours start queuing behind each other, and the chat ends up
