@@ -1195,14 +1195,31 @@ class GrowthBot:
         if not reviews:
             return "📭 Ainda não produzi nada. Manda um <code>/run</code> 🎬"
         lines = ["🔍 <b>Últimos vídeos</b>:\n"]
+        stored = 0
         for item in reviews:
             mark = "❌" if item.status == FAIL else "✅"
+            # A delivered video is deleted from the server by default, so most
+            # rows here are verdicts recorded when the file still existed.
+            # Showing them as if they had just been measured is the kind of
+            # quiet lie that gets believed: the reader would take a pass as
+            # current proof of a file nobody can check any more.
+            age = ""
+            if not item.path.is_file():
+                stored += 1
+                when = (item.reviewed_at or "")[:10]
+                age = f" · 🗄 medido {when}" if when else " · 🗄 guardado"
             lines.append(
                 f"{mark} {html.escape(item.subject[:48])} — "
-                f"{item.duration:.0f}s, {item.words} palavras"
+                f"{item.duration:.0f}s, {item.words} palavras{age}"
             )
             for _level, message in item.issues:
                 lines.append(f"   ↳ {html.escape(message)}")
+        if stored:
+            lines.append(
+                f"\n🗄 {stored} veredito(s) vêm do que ficou guardado: o arquivo "
+                "já saiu do servidor depois de ser entregue aqui, então não dá "
+                "pra medir de novo."
+            )
         return "\n".join(lines)
 
     def _cmd_last(self, chat_id: int, args: list[str]) -> str:

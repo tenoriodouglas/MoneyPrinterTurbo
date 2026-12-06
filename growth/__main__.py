@@ -213,16 +213,31 @@ def _cmd_review(args: argparse.Namespace) -> int:
 
     marks = {OK: "\033[32m  ok  \033[0m", WARN: "\033[33m warn \033[0m", FAIL: "\033[31m FAIL \033[0m"}
     print()
+    stored = 0
     for review in reviews:
+        # Delivery deletes the video from the server by default, so a verdict
+        # for a file that is gone was recorded when it still existed. Printing
+        # it unmarked reads as a measurement taken just now.
+        age = ""
+        if not review.path.is_file():
+            stored += 1
+            when = (review.reviewed_at or "")[:10]
+            age = f"  [stored {when}]" if when else "  [stored]"
         print(
             f"[{marks[review.status]}] {review.subject[:50]:<50} "
             f"{review.duration:>5.0f}s  {review.width}x{review.height}  "
-            f"{review.words} words"
+            f"{review.words} words{age}"
         )
         for _, message in review.issues:
             print(f"{'':>21}-> {message}")
     failed = [r for r in reviews if r.status == FAIL]
     print()
+    if stored:
+        print(
+            f"{stored} verdict(s) marked [stored] were measured when the file "
+            "still existed; it was removed after delivery and cannot be "
+            "re-measured."
+        )
     if failed:
         print(f"{len(failed)} of {len(reviews)} video(s) should not be published as is")
         return 1
