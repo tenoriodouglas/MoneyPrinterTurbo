@@ -14,7 +14,7 @@ vídeo no celular, revisa e publica.
 | Intervalo padrão | **12 horas** (`DEFAULT_INTERVAL_HOURS`) |
 | Vídeos por lote | **1** (`VIDEOS_PER_SLOT`) |
 | Resultado | 2 vídeos/dia, 1 por canal de idioma |
-| Rotação | `ghost-stories-pt` → `folk-horror-pt` → `ghost-stories` → `folk-horror` |
+| Rotação | `ghost-stories-pt` → `ghost-stories` → `folk-horror-pt` → `folk-horror` |
 | Piso / teto do intervalo | **4 h** / **168 h** (1 semana) |
 | Pausa automática | **3** lotes seguidos sem vídeo |
 | Estado | `storage/growth/schedule.json` |

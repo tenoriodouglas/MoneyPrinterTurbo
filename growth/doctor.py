@@ -489,6 +489,83 @@ def _check_voice() -> Check:
     return Check("voice", OK, f"edge-tts synthesised {size} bytes")
 
 
+def _check_rotation() -> Check:
+    """The packs the unattended cadence rotates through must all load.
+
+    The scheduler skips a pack it cannot find, which halves the cadence in
+    silence -- there is no error, just half as many videos, and nobody is
+    watching an unattended render to notice. A pack that is present but whose
+    TOML is broken is worse: it reaches plan time at three in the morning.
+    """
+    from growth.niche import NicheError, load_niche
+    from growth.schedule import HORROR_ROTATION
+
+    broken: list[str] = []
+    for pack in HORROR_ROTATION:
+        try:
+            load_niche(pack)
+        except (NicheError, OSError) as exc:
+            broken.append(f"{pack} ({str(exc).splitlines()[0][:40]})")
+
+    total = len(HORROR_ROTATION)
+    if not broken:
+        return Check("rotation", OK, f"all {total} horror packs load")
+    if len(broken) == total:
+        return Check(
+            "rotation", FAIL, f"none of the {total} horror packs load: {', '.join(broken)}"[:150],
+            "git pull, then `python -m growth niches` to see what parsed",
+        )
+    return Check(
+        "rotation", WARN,
+        f"{len(broken)} of {total} horror packs will be skipped: {', '.join(broken)}"[:150],
+        "git pull; the cadence runs at reduced output until they load",
+    )
+
+
+def _check_schedule() -> Check:
+    """What the unattended cadence is doing, and whether it stopped.
+
+    A schedule that paused itself produced nothing for at least three slots,
+    which is a day and a half of an empty channel. It says so in the chat when
+    it happens, but a message scrolls away and this is the command the owner
+    runs when he wonders why nothing arrived -- so a pause is a FAIL here,
+    because it needs an action and will not resume on its own.
+    """
+    from growth.schedule import STATE_PATH, Schedule
+
+    corrupt = ""
+    if STATE_PATH.is_file():
+        import json
+
+        try:
+            json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            # Recoverable: Schedule ignores an unreadable file and starts from
+            # its defaults, so the cost is a repeated pack, not a lost cadence.
+            corrupt = f"; state file unreadable ({type(exc).__name__}), position lost"
+
+    schedule = Schedule()
+    interval = schedule.interval_hours
+    if not schedule.enabled:
+        reason = schedule.paused_reason
+        if reason:
+            return Check(
+                "schedule", FAIL, f"paused itself: {reason}"[:150],
+                "fix what /doctor reports, then `python -m growth auto --on`",
+            )
+        return Check(
+            "schedule", WARN, "automatic production is off; videos only on request",
+            "python -m growth auto --on",
+        )
+    per_day = 24 / interval if interval else 0
+    return Check(
+        "schedule", OK,
+        f"on, 1 video every {interval:g}h (~{per_day:.0f}/day), next: "
+        f"{schedule.next_niche()}{corrupt}"[:150],
+        "python -m growth auto --off" if corrupt else "",
+    )
+
+
 _LOCAL_CHECKS = (
     _check_python,
     _check_ffmpeg,
@@ -497,6 +574,8 @@ _LOCAL_CHECKS = (
     _check_fonts,
     _check_pack_voices,
     _check_pack_music,
+    _check_rotation,
+    _check_schedule,
 )
 _NETWORK_CHECKS = (_check_llm, _check_materials, _check_voice)
 

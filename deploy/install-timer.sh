@@ -5,6 +5,12 @@
 # Uses a systemd timer where systemd is running, and falls back to cron where
 # it is not, which is the common case on WSL. It only renders into
 # storage/growth/out; publishing stays manual.
+#
+# Mostly superseded. The bot carries its own schedule (growth/schedule.py) and
+# it is the one that sends the finished video to Telegram, which is the whole
+# point of producing unattended -- nobody watches a folder on a server. This
+# timer is still here for a box with no bot token, and it refuses to install
+# alongside the bot's schedule. See docs/AUTOMACAO.md.
 set -euo pipefail
 
 NICHE="${1:?usage: install-timer.sh <niche-id> [count] [HH:MM]}"
@@ -29,6 +35,46 @@ MINUTE="${AT##*:}"
     "$VENV_PY" -m growth niches >&2
     exit 1
 }
+
+# The bot renders on its own schedule now, and it is the only producer that
+# delivers to Telegram. A timer on top of it doubles the renders, overlaps them
+# (one render already saturates most of two cores), and files its videos in
+# storage/growth/out where nothing ever collects them. Refuse rather than warn:
+# the two schedules are silent about each other, so the owner would find out
+# from a full disk weeks later.
+SCHEDULE_STATE="$REPO_DIR/storage/growth/schedule.json"
+BOT_AUTO=""
+if [ -f "$SCHEDULE_STATE" ]; then
+    # Ask the CLI, which is authoritative; fall back to reading the state file
+    # directly, so an older checkout without `growth auto` still gets warned.
+    BOT_AUTO="$("$VENV_PY" -m growth auto --json 2>/dev/null \
+        | grep -o '"enabled"[[:space:]]*:[[:space:]]*true' || true)"
+    if [ -z "$BOT_AUTO" ]; then
+        BOT_AUTO="$(grep -o '"enabled"[[:space:]]*:[[:space:]]*true' "$SCHEDULE_STATE" || true)"
+    fi
+fi
+
+if [ -n "$BOT_AUTO" ] && [ "${ALLOW_WITH_BOT_SCHEDULE:-}" != "1" ]; then
+    cat >&2 <<'WARNEOF'
+refusing to install: the bot already produces on its own schedule.
+
+Running both means double the renders, two renders fighting for the same two
+cores, and the timer's videos piling up in storage/growth/out because only the
+bot delivers to Telegram.
+
+Pick one:
+  keep the bot's schedule (recommended -- it sends the video to your phone):
+      do nothing; check it with `python -m growth auto`
+  use this timer instead:
+      python -m growth auto --off
+      then re-run this script
+  install anyway, knowing the above:
+      ALLOW_WITH_BOT_SCHEDULE=1 deploy/install-timer.sh ...
+
+See docs/AUTOMACAO.md.
+WARNEOF
+    exit 1
+fi
 
 [ "$(id -u)" -eq 0 ] && SUDO="" || SUDO="sudo"
 INIT="$(ps -p 1 -o comm= 2>/dev/null || echo unknown)"
