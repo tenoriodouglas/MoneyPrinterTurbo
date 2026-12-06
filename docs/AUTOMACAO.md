@@ -165,13 +165,27 @@ justamente os que ele preserva.
 |---|---|
 | Ver o que está ocupado | `/disk` no Telegram |
 | Guardar tudo no servidor | `delete_after_send = false` em `[app]` do `config.toml` |
-| Recuperar o que a automação não alcança | `python -m growth prune` |
+| Recuperar o que a entrega não alcança | automático, 1×/dia — ou `python -m growth prune` na hora |
 
-O comando manual continua necessário, e não por teimosia: **a limpeza é
-disparada pela entrega**, então o que nunca é entregue nunca é apagado. São
-dois casos — render que falhou (não houve upload, logo não houve confirmação) e
-qualquer coisa que o timer do systemd/cron produziu, que não passa pelo bot. O
-`prune` é para esses dois.
+A limpeza por entrega não cobre tudo: **o que nunca é entregue nunca é
+apagado.** São dois casos — render que falhou (não houve upload, logo não houve
+confirmação) e qualquer coisa que o timer do systemd/cron produziu, que não
+passa pelo bot. O `prune` é para esses dois.
+
+**O bot roda esse `prune` sozinho, uma vez por dia**, e também na partida —
+porque a máquina com mais chance de estar sem espaço é justamente a que
+produziu um mês sem ninguém entrar nela. Ele só avisa na conversa quando
+libera mais de 50 MB; abaixo disso é faxina de rotina e uma mensagem diária
+dizendo nada é como se aprende a ignorar as que importam.
+
+Ele nunca encosta no diretório de um render em andamento: o `prune` tem um piso
+de tempo parado que vence até o `--older-than`, e remede cada diretório no
+instante antes de apagar. E roda só quando nada está renderizando, para os dois
+não disputarem o disco.
+
+Pastas de render que falharam são preservadas de propósito até esfriarem: como
+o engine escreve log só no terminal, elas são a única evidência de diagnóstico
+que existe. O `prune` é quem as recolhe no fim.
 
 A chave `delete_after_send` é lida do disco a cada lote, não na partida do bot:
 mudar o `config.toml` vale no próximo lote, **sem reiniciar nada**.

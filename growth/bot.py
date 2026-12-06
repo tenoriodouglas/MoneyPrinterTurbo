@@ -65,6 +65,24 @@ DOCTOR_TIMEOUT = 120
 # costs nothing on a box whose real work is a twenty-minute render.
 SCHEDULER_TICK = 60
 
+# How often the bot reclaims the disk by itself, and how long that may take.
+#
+# Delivery already removes a video once it reaches the chat, but it cannot
+# touch what never got delivered: the working directory of a render that
+# failed. Those are kept on purpose -- they are the only diagnostic evidence
+# there is, since the engine logs to a terminal nobody is attached to -- so
+# something has to collect them eventually. `growth prune` does, and its own
+# idle floor is what decides when a directory is cold enough to take.
+#
+# Daily rather than hourly because that is the timescale the disk fills on,
+# and because the walk costs a stat per file in every task directory.
+PRUNE_EVERY_SECONDS = 24 * 3600
+PRUNE_TIMEOUT = 600
+# Below this, freeing space is housekeeping and saying so is noise. A line in
+# the chat every single day, reporting nothing worth reading, is how an
+# operator learns to skim past the messages that do matter.
+PRUNE_REPORT_BYTES = 50 * 1024 * 1024
+
 # Config key, in the [app] table of config.toml, that keeps delivered videos on
 # the server instead of deleting them:
 #
@@ -328,6 +346,12 @@ class GrowthBot:
         # "Nowhere to deliver" stays true until somebody messages the bot, so
         # it is worth one line in the journal rather than one every minute.
         self._warned_without_chat = False
+        # Monotonic, and 0.0 means never: see _prune_is_due. Deliberately not
+        # persisted. A restart running one extra prune is harmless, because
+        # prune only takes directories that have been cold for days, while
+        # persisting it risks a state file saying the disk was cleaned on a
+        # machine that has since been rebuilt.
+        self._last_prune = 0.0
         # The key that stops the deleting is worth saying once, with the first
         # delete. Repeating it on every batch would train him to skip the line.
         self._explained_deletion = False
@@ -719,6 +743,74 @@ class GrowthBot:
                 # videos would simply stop arriving, with no message to say so.
                 logger.exception("the scheduler tick failed")
 
+    def _prune_is_due(self) -> bool:
+        """Whether it is time to reclaim the disk.
+
+        Due at startup as well, because the machine most likely to be short of
+        space is the one that has been producing unattended for a month, and
+        that is also the one nobody has logged into to run it by hand.
+        """
+        if self._last_prune == 0.0:
+            return True
+        return time.monotonic() - self._last_prune >= PRUNE_EVERY_SECONDS
+
+    def _run_prune(self, chat_id: int) -> None:
+        """Reclaim what delivery cannot, and say so only if it mattered.
+
+        A subprocess rather than a direct call, for the reason _run_doctor is
+        one: cleanup reads the engine's config, and app/config caches it at
+        import, so this long-lived process holds whatever config.toml said on
+        the day it started. It also makes the result identical to the command
+        the operator would run by hand.
+
+        Nothing here may raise: it runs on a thread of its own, and the one
+        thing worse than a full disk is a full disk plus a dead scheduler.
+        """
+        try:
+            from growth.cleanup import disk_report
+
+            before = sum(
+                value
+                for key, value in (disk_report() or {}).items()
+                if key != "total" and isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            )
+            completed = subprocess.run(
+                [sys.executable, "-m", "growth", "prune", "--yes"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=PRUNE_TIMEOUT,
+            )
+            if completed.returncode != 0:
+                logger.warning(
+                    f"automatic prune exited {completed.returncode}: "
+                    f"{(completed.stderr or '').strip()[:300]}"
+                )
+            after = sum(
+                value
+                for key, value in (disk_report() or {}).items()
+                if key != "total" and isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning("automatic prune timed out; it will run again tomorrow")
+            return
+        except Exception:
+            logger.exception("automatic prune failed")
+            return
+
+        freed = max(before - after, 0)
+        logger.info(f"automatic prune freed {freed} bytes")
+        if freed < PRUNE_REPORT_BYTES:
+            return
+        self._say(
+            chat_id,
+            f"🧹 Faxina automática: liberei {_mb(freed)} MB de renders antigos "
+            "que não chegaram a ser entregues.\n"
+            "💾 Veja o espaço com /disk.",
+        )
+
     def _scheduler_tick(self) -> None:
         """Start the slot that is due, if one is and nothing else is running."""
         schedule = self.schedule
@@ -734,6 +826,22 @@ class GrowthBot:
                     "and it will remember this chat"
                 )
             return
+
+        # Housekeeping before production. Running it while nothing renders is
+        # the point: prune walks every task directory, and competing for the
+        # disk with a render that is writing scenes would slow both.
+        if self._prune_is_due():
+            with self._lock:
+                busy = self._job is not None
+            if not busy:
+                self._last_prune = time.monotonic()
+                threading.Thread(
+                    target=self._run_prune, args=(chat_id,), daemon=True
+                ).start()
+                # The slot waits one tick. It is claimed off the clock, so a
+                # minute costs nothing, and this keeps the two off the disk at
+                # the same moment.
+                return
 
         unloadable = ""
         job: RenderJob | None = None

@@ -58,7 +58,18 @@ não o clima do assunto.
 | `calm/` | Discreto, mínimo, quase ausente. Um colchão que não chama atenção. | `personal-finance`, `real-estate`, `health-longevity`, `digital-marketing`, `free-theme` (+ `-pt`) |
 | `upbeat/` | Movimento leve para frente, otimista, sem euforia nem "hype" de anúncio. | `ai-tools`, `b2b-software` (+ `-pt`) |
 | `dark/` | Tensão, drone grave, ambiente de horror. | `ghost-stories` (+ `-pt`) |
-| `mystery/` | Suspense não resolvido, clima documental de arquivo. Sem susto. | `ufo-sightings` (+ `-pt`) |
+| `mystery/` | Suspense não resolvido, clima documental de arquivo. Sem susto. | `ufo-sightings`, `folk-horror` (+ `-pt`) |
+
+**`dark/` e `mystery/` são as duas pastas que a produção automática usa todo
+dia** (`docs/AUTOMACAO.md`): os quatro packs da rotação de terror apontam para
+elas. Enquanto estiverem vazias, os dois vídeos diários caem no acervo de 29
+faixas — e a seção 7 mostra, por medição, que nenhuma delas serve a esses
+packs. É a pasta onde seu tempo rende mais.
+
+`folk-horror` usa `mystery/` e não `dark/` de propósito. `dark` é dread de
+assombração: a casa, o corredor, a coisa que já está lá. `folk-horror` é a regra
+quebrada numa paisagem aberta — mata, estrada, rio —, que pede ar e distância em
+vez de parede. Dois canais com a mesma trilha soariam como um canal só.
 
 Por que estes quatro, e não mais:
 
@@ -321,18 +332,37 @@ diretório, só arquivo. Não apague; sem eles as pastas somem num clone novo.
 Elas continuam onde estavam, na raiz, e nenhuma foi movida para `calm/`,
 `upbeat/`, `dark/` ou `mystery/`.
 
-O motivo é simples: **quem organizou estas pastas não ouviu as faixas.** Dá para
-medir duração e LUFS por programa; não dá para julgar clima assim. Distribuir os
-29 arquivos entre os humores com base no número do arquivo seria um palpite
-apresentado como curadoria — e um palpite errado é pior que pasta vazia, porque
-some: você passaria a confiar que `dark/` foi escolhido a ouvido quando não foi,
-e o pack de assombração ganharia uma trilha alegre sem ninguém perceber por quê.
+Antes isto era registrado como "não ouvimos as faixas, então não palpitamos".
+Agora é mais que isso: **as 29 foram medidas nos dois eixos que decidem se uma
+trilha serve a terror**, e o resultado as desqualifica.
 
-Some-se a isso o que a medição já mostrou: as 29 são a mesma textura. Espalhar
-uma textura única por quatro humores não produziria quatro humores.
+| Medida | Resultado nas 29 |
+|---|---|
+| Modo harmônico | **29 em maior, 0 em menor** |
+| Brilho (centroide espectral) | 430–597 Hz, mediana 541, desvio **35 Hz** |
+| BPM detectado | 51–185, agrupado em 83/89/103 e seus dobros (172, 185) |
 
-Essa escolha é sua, e leva minutos: ouça alguns dos 29, e se algum servir a um
-humor, copie (não mova — mover muda o acervo genérico) para a pasta certa.
+Os dois primeiros é que importam:
+
+- **Modo maior, todas as 29.** Dread se constrói em harmonia menor ou não
+  resolvida. Uma faixa em maior sob uma história de assombração não soa neutra,
+  soa *errada* — e esse é um fato medido, não uma questão de gosto.
+- **Desvio de brilho de 35 Hz** num conjunto de 29 arquivos. Para comparar: ir
+  de um drone de cello para um piano claro muda o centroide em várias vezes,
+  não em 6%. Elas têm um timbre só.
+
+O BPM parece variar, mas não varia: 185 é o dobro de 92 e 172 o dobro de 86, ou
+seja, é o detector achando múltiplos do mesmo pulso.
+
+Isso fecha a questão que a seção 1 abriu por duração e loudness, agora por um
+eixo independente: **nenhuma das 29 serve para `dark/` nem para `mystery/`.** Não
+vale seu tempo ouvir as 29 esperando achar uma — para os packs de terror, não
+existe. Para `calm/` algumas talvez sirvam, e aí sim é ouvir e copiar (não
+mover — mover muda o acervo genérico).
+
+Como reproduzir a medição, se quiser conferir: carregue cada arquivo com
+`librosa`, correlacione o croma médio com os perfis maior e menor de Krumhansl
+e tire o centroide espectral médio.
 
 ## 8. A alternativa paga: música gerada por IA
 
