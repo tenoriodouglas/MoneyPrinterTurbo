@@ -20,7 +20,13 @@ import time
 from pathlib import Path
 from typing import Any
 
-from growth.configure import ConfigError, apply_updates, build_updates, mask
+from growth.configure import (
+    ConfigError,
+    apply_updates,
+    auto_produce_default,
+    build_updates,
+    mask,
+)
 from growth.doctor import FAIL, OK, WARN, run_checks
 from growth.niche import NicheError, load_all_niches
 from growth.plan import PlanError, create_plan
@@ -358,7 +364,9 @@ def _cmd_auto(args: argparse.Namespace) -> int:
         Schedule,
     )
 
-    schedule = Schedule()
+    # Same default the bot would start with, so `growth auto` on a box with no
+    # saved state reports what the bot will actually do rather than a guess.
+    schedule = Schedule(default_enabled=auto_produce_default())
 
     # Interval first, then the switch: `--on` counts the next slot from now, so
     # it has to see the cadence it is going to wait out.

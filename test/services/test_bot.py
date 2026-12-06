@@ -1640,6 +1640,42 @@ class TestAutoCommand(unittest.TestCase):
         self.assertIn("1h", reply)
         self.assertIn("4h", reply)
 
+    def test_a_config_key_can_turn_automatic_production_off(self):
+        """/auto off was the only switch, and it writes to a state file. A box
+        whose storage/ was cleared, or one being set up, would start a
+        twenty-minute render two minutes after any restart with no way to say
+        no from the server."""
+        from growth.schedule import Schedule
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        off = Schedule(
+            state_path=Path(folder.name) / "off.json", default_enabled=False
+        )
+        on = Schedule(state_path=Path(folder.name) / "on.json", default_enabled=True)
+        self.assertFalse(off.enabled)
+        self.assertTrue(on.enabled)
+
+    def test_a_saved_state_beats_the_config_default(self):
+        """Turning it on from the chat has to survive, or the config key would
+        silently undo the owner's own /auto on at every restart."""
+        from growth.schedule import Schedule
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "s.json"
+        Schedule(state_path=path, default_enabled=False).enable(chat_id=OWNER)
+        self.assertTrue(Schedule(state_path=path, default_enabled=False).enabled)
+
+    def test_an_unreadable_config_leaves_production_on(self):
+        """The opposite direction from the deletion setting, deliberately: a
+        render nobody asked for costs twenty minutes, a video deleted by
+        mistake is gone."""
+        from growth.configure import auto_produce_default
+
+        with patch("growth.configure.load_app_config", return_value=None):
+            self.assertTrue(auto_produce_default())
+
     def test_the_pause_threshold_is_three(self):
         """Every other test derives its expectation from the constant, so the
         suite followed it wherever it went: raising it to four changed nothing

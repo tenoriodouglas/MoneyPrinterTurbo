@@ -136,6 +136,7 @@ class Schedule:
         now: Callable[[], float] = time.time,
         available: Callable[[], set[str]] | None = None,
         default_chat_id: int = 0,
+        default_enabled: bool = True,
     ):
         self._rotation = tuple(rotation) or HORROR_ROTATION
         self._path = Path(state_path)
@@ -144,6 +145,7 @@ class Schedule:
         # pack that is not on this server is skipped rather than failing a slot.
         self._available = available or _installed_packs
         self._lock = threading.RLock()
+        self._default_enabled = bool(default_enabled)
         self._state = self._load(default_chat_id)
 
     # -- persistence -------------------------------------------------------
@@ -152,7 +154,12 @@ class Schedule:
         # Enabled by default: the feature is "videos arrive without being
         # asked for", and a default of off would mean they do not.
         return {
-            "enabled": True,
+            # On unless config.toml says otherwise. The feature is "videos
+            # arrive without being asked for", and a default of off would mean
+            # they do not -- but there has to be a way to say no from the
+            # server, not only from the chat, or a box restarted to pick up a
+            # config fix starts a twenty-minute render two minutes later.
+            "enabled": self._default_enabled,
             "interval_hours": DEFAULT_INTERVAL_HOURS,
             "position": 0,
             "last_run": 0.0,
@@ -324,9 +331,13 @@ class Schedule:
         return _not_in_the_future(last, self._now()) + interval - self._now()
 
     def next_niche(self) -> str:
+        # Listed BEFORE the position is read, and both inside one pass, so the
+        # answer cannot be assembled from a pack list taken at one moment and
+        # a position taken at another. Read the other way round, this promised
+        # one pack while the claim that followed took a different one.
+        packs = self._packs()
         with self._lock:
             position = int(self._state["position"])
-        packs = self._packs()
         return packs[position % len(packs)]
 
     def claim(self) -> Slot | None:
@@ -347,10 +358,21 @@ class Schedule:
                 return None
             position = int(self._state["position"]) % len(packs)
             slot = Slot(niche_id=packs[position], position=position)
-            # Anchored to now, not to the missed slot: see MAX_CATCH_UP_SLOTS.
-            # Counting from the missed time would fire the whole backlog of a
-            # three-day outage in the span of one afternoon.
-            self._state["last_run"] = moment
+            # How much of a missed stretch this claim forgives. At 1 the stamp
+            # becomes now, so a three-day outage owes exactly one video rather
+            # than firing its whole backlog in an afternoon.
+            #
+            # Written in terms of the constant rather than hardcoding `moment`,
+            # because the constant read as configuration and was not: setting
+            # it to 6 changed nothing at all, and the test asserting its value
+            # was pinning a comment.
+            # Advance one interval from the previous stamp, but never leave it
+            # further behind than MAX_CATCH_UP_SLOTS - 1 intervals: that is
+            # what bounds the catch-up. At 1 the floor IS `moment`, so the
+            # stamp jumps to now and one video is owed however long the outage
+            # was. At 3 it would allow two more claims before catching up.
+            floor = moment - max(MAX_CATCH_UP_SLOTS - 1, 0) * interval
+            self._state["last_run"] = max(last + interval, floor) if last > 0 else moment
             self._state["last_niche"] = slot.niche_id
             self._state["position"] = (position + 1) % len(packs)
             self._save()

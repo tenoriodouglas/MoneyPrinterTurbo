@@ -26,7 +26,8 @@ from typing import Any, Callable
 import requests
 from loguru import logger
 
-from growth.configure import load_app_config
+from growth.configure import AUTO_PRODUCE_KEY as _CONFIGURE_AUTO_KEY
+from growth.configure import auto_produce_default, load_app_config
 from growth.doctor import FAIL as CHECK_FAIL
 from growth.doctor import OK as CHECK_OK
 from growth.niche import NicheError, load_all_niches, load_niche
@@ -95,6 +96,19 @@ PRUNE_REPORT_BYTES = 50 * 1024 * 1024
 # machine. Turning it off is for a server used as the archive; the copy in the
 # chat is the archive otherwise.
 DELETE_AFTER_SEND_KEY = "delete_after_send"
+
+# Config key, in the [app] table, that decides whether unattended production
+# is on when there is no saved schedule state yet:
+#
+#     [app]
+#     auto_produce = false
+#
+# Default on, because the feature is videos arriving without being asked for.
+# The switch exists because /auto off was the only one, and it writes to a
+# state file: a box whose storage/ was cleared, or one being set up, would
+# start a twenty-minute render two minutes after any restart with no way to
+# say no from the server. Once the state file exists it wins over this.
+AUTO_PRODUCE_KEY = _CONFIGURE_AUTO_KEY
 # Anything else, including a missing key, reads as on.
 _FALSE_WORDS = frozenset({"0", "false", "no", "off", "nao", "não"})
 
@@ -1669,7 +1683,10 @@ def run(app_config: dict[str, Any] | None = None) -> int:
     # before anyone has typed anything. With several there is no way to tell
     # whose chat is meant, and a guess would deliver every video to the wrong
     # person; adopt_chat learns it from the first message instead.
-    schedule = Schedule(default_chat_id=next(iter(allowed)) if len(allowed) == 1 else 0)
+    schedule = Schedule(
+        default_chat_id=next(iter(allowed)) if len(allowed) == 1 else 0,
+        default_enabled=auto_produce_default(),
+    )
     bot = GrowthBot(client, allowed, schedule=schedule)
     bot.start_scheduler()
     # Logged at startup, because the cadence is the one setting nobody will

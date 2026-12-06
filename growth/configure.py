@@ -41,6 +41,40 @@ def _toml_value(value: str | list[str]) -> str:
     return _toml_string(value)
 
 
+# Config key, in the [app] table, deciding whether unattended production is on
+# when there is no saved schedule state yet. Default on; see growth/bot.py.
+AUTO_PRODUCE_KEY = "auto_produce"
+# The same reading of a hand-typed flag the rest of the package uses, so
+# "false" cannot mean one thing in one file and another somewhere else.
+FALSE_WORDS = frozenset({"0", "false", "no", "off", "nao", "não"})
+
+
+def as_bool(value: Any, default: bool = True) -> bool:
+    """Read a config flag. TOML gives a real bool; a hand-typed "false" is a
+    string, and treating that as on would act against what was written."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() not in FALSE_WORDS
+
+
+def auto_produce_default(config_path: Path | None = None) -> bool:
+    """Whether a schedule with no saved state starts enabled.
+
+    Lives here rather than in growth/bot.py so `growth auto` can ask without
+    importing the Telegram client and requests along with it.
+
+    An unreadable config fails to ON, which is the opposite direction from the
+    deletion setting and deliberately so: the cost of guessing wrong here is
+    one render nobody asked for, against a video deleted that nobody can get
+    back.
+    """
+    return as_bool((load_app_config(config_path) or {}).get(AUTO_PRODUCE_KEY))
+
+
 def load_app_config(config_path: Path | None = None) -> dict[str, Any] | None:
     """Read the [app] table from disk, ignoring the process's own snapshot.
 

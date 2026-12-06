@@ -13,10 +13,12 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+from growth import schedule as schedule_module
 from growth.schedule import (
     AUTO_PAUSE_FAILURES,
     DEFAULT_INTERVAL_HOURS,
@@ -273,6 +275,22 @@ class TestNoDoubleFireAndNoBacklog(ScheduleCase):
         self.assertIsNone(schedule.claim(), "and only once")
         self.clock.advance(DEFAULT_INTERVAL - 1)
         self.assertIsNone(schedule.claim(), "the backlog is dropped, not queued")
+
+    def test_the_catch_up_cap_is_the_constant_and_not_a_comment(self):
+        """The assertion above pins the value; this pins the LINK between the
+        value and the behaviour. The constant used to be documentation only --
+        setting it to six changed nothing -- so a test asserting it was
+        protecting a comment while the real rule lived in a hardcoded line."""
+        for cap in (1, 2, 3):
+            with self.subTest(cap=cap):
+                with unittest.mock.patch.object(
+                    schedule_module, "MAX_CATCH_UP_SLOTS", cap
+                ):
+                    schedule = self._schedule()
+                    schedule.claim()
+                    self.clock.advance(3 * 24 * HOUR)
+                    owed = sum(1 for _ in range(50) if schedule.claim())
+                self.assertEqual(owed, cap)
 
     def test_the_slot_after_an_outage_is_a_full_interval_away(self):
         """The clock restarts from the catch-up, not from the slot that was

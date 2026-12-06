@@ -19,6 +19,14 @@ vídeo no celular, revisa e publica.
 | Pausa automática | **3** lotes seguidos sem vídeo |
 | Estado | `storage/growth/schedule.json` |
 | Ligada de fábrica? | **Sim.** Um padrão desligado significaria que os vídeos não chegam. |
+| Desligar pelo servidor | `auto_produce = false` em `[app]` do `config.toml` |
+
+O `/auto off` grava num arquivo de estado. Numa máquina sendo preparada, ou
+numa cujo `storage/` foi limpo, não haveria como dizer não **antes** do primeiro
+lote — e um restart para aplicar um ajuste de config começaria um render de 20
+minutos dois minutos depois. A chave `auto_produce = false` resolve isso. Uma
+vez que o estado existe, ele vence a chave: ligar pelo chat sobrevive a
+restart.
 
 Onde entregar é aprendido: a primeira pessoa autorizada que fala com o bot tem
 o `chat_id` gravado no estado. Sem isso, um servidor em que o id nunca foi
