@@ -107,7 +107,9 @@ local deixa de ser sobre velocidade. Passa a ser sobre disponibilidade.
 | **Seu próprio PC/notebook** | R$ 0 | **Sim, melhor opção** | Mais CPU que qualquer free tier. Precisa ficar ligado durante o lote. |
 | **Oracle Cloud Always Free** (ARM Ampere) | R$ 0 | **Sim** | Único free tier que aguenta. Ver ressalvas abaixo. |
 | Hetzner CX22 | ~€4/mês | Sim | x86, 2 vCPU/4 GB. Sem sorteio de capacidade. Melhor custo-benefício pago. |
-| Google Cloud e2-micro | R$ 0 | **Não** | 1 GB RAM e 0,25 vCPU compartilhada. Entra em swap e o render leva horas. |
+| Google Cloud e2-micro | R$ 0 | **Não** | 1 GB RAM e 25% de tempo de CPU. Entra em swap e o render leva horas. |
+| Google Cloud e2-small | pago | **Tecnicamente sim** | 2 GB passa do piso, mas 50% de tempo de CPU contra os ~2,4 núcleos que o render quer: ~1h por vídeo. Paga mais que a Hetzner por menos. |
+| Google Cloud e2-medium | pago | Sim | 4 GB e 100% de tempo de CPU (1 núcleo efetivo). ~36 min por vídeo. Ainda mais lento e mais caro que a Oracle grátis. |
 | AWS t2.micro | R$ 0 por 12 meses | **Não** | 1 GB RAM, mesmo problema, e expira. |
 | Fly.io / Render free | R$ 0 | **Não** | Contêiner efêmero, hiberna no meio do lote. |
 | GitHub Actions | R$ 0 | **Não** | Os termos de uso proíbem usar os runners para esse tipo de carga. |
@@ -124,9 +126,11 @@ Três coisas que você precisa saber antes de contar com ele:
    instâncias ARM. Pode levar dias tentando, e existem scripts de retry.
 3. **Conta ociosa pode ser reclamada.** Mantenha uso real ou um lote agendado.
 
-Com 2 OCPU ARM, a estimativa é de **10–15 min por vídeo de 70 s**, ou seja,
-folgadamente **20 a 40 vídeos por dia** — muito acima do que qualquer canal
-saudável deveria publicar.
+Quanto ao tempo na A1: só a fase de render escala com núcleos — a geração de
+imagem (~7 min) acontece no provedor e não muda. Aplicando os +44% medidos de
+4 para 2 núcleos sobre os ~12 min de render, dá **~24 a 26 min por vídeo**,
+contra os ~20 a 22 min da máquina local. Com cadência de 12h, sobra folga de
+mais de vinte vezes.
 
 ## Recomendação
 
